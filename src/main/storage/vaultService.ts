@@ -165,6 +165,7 @@ async function getDirectorySize(dirPath: string): Promise<number> {
 export class VaultService {
   readonly vaultRoot: string
   private onInternalWrite?: () => void
+  private activeDirScans = new Map<string, Promise<DirectoryListing>>()
 
   constructor(vaultRoot: string, onInternalWrite?: () => void) {
     this.vaultRoot = resolveInsideVault(vaultRoot, '')
@@ -296,6 +297,19 @@ export class VaultService {
 
   async listDirectory(relPath = ''): Promise<DirectoryListing> {
     const safeRel = normalizeRelPath(relPath)
+    const inflight = this.activeDirScans.get(safeRel)
+    if (inflight) return inflight
+
+    const task = this._listDirectoryImpl(safeRel).finally(() => {
+      if (this.activeDirScans.get(safeRel) === task) {
+        this.activeDirScans.delete(safeRel)
+      }
+    })
+    this.activeDirScans.set(safeRel, task)
+    return task
+  }
+
+  private async _listDirectoryImpl(safeRel: string): Promise<DirectoryListing> {
     const absDir = resolveInsideVault(this.vaultRoot, safeRel)
     await fs.mkdir(absDir, { recursive: true })
 

@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type { LibraryNotebookEntry } from '@shared/types'
 import type { NotebookManifest, PageRef, PaperTemplate, RevisionFlag } from '@shared/schemas'
 import { pdfCache, type PdfOutlineItem } from '@renderer/lib/pdfCache'
+import { useAnnotationStore } from './annotationStore'
 
 export type ReadingLayoutMode = 'vertical' | 'horizontal' | 'spread'
 export type PdfEyeCareFilter = 'original' | 'smart-dark' | 'sepia' | 'comfort'
@@ -97,6 +98,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         Math.max(0, freshManifest.pages.length - 1)
       )
 
+      useAnnotationStore.getState().bindDocument(entry.relDir, entry.id)
+
       set({
         activeDoc: { entry, manifest: freshManifest, pdfRelPath },
         currentPageIndex: clampedIndex,
@@ -140,6 +143,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       clearTimeout(progressTimer)
       progressTimer = null
     }
+    await useAnnotationStore.getState().unbindDocument()
     if (activeDoc) {
       await window.notifyAPI.fs
         .updateManifest(activeDoc.entry.relDir, activeDoc.entry.id, {

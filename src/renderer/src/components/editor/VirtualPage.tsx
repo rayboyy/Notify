@@ -4,6 +4,7 @@ import type { PageRef, RevisionFlag } from '@shared/schemas'
 import { pdfCache } from '@renderer/lib/pdfCache'
 import { renderPaperTemplate } from '@renderer/lib/templates'
 import type { PdfEyeCareFilter } from '@renderer/stores/editorStore'
+import { InkLayer } from './InkLayer'
 
 interface VirtualPageProps {
   page: PageRef
@@ -229,6 +230,21 @@ export function VirtualPage({
           style={{
             filter: page.kind === 'pdf' ? FILTER_CSS[pdfFilter] : 'none'
           }}
+        />
+
+        {/* Layers 2 & 3: Dual-Canvas High-Speed Digital Ink Engine */}
+        <InkLayer
+          pageId={page.id}
+          widthPt={eff.width}
+          heightPt={eff.height}
+          zoom={zoom}
+          isDarkPaper={
+            page.kind === 'pdf'
+              ? pdfFilter === 'smart-dark'
+              : (page.paperColor || '#1b1b22').toLowerCase() !== '#ffffff' &&
+                (page.paperColor || '#1b1b22').toLowerCase() !== '#faf5ea' &&
+                (page.paperColor || '#1b1b22').toLowerCase() !== '#efe5d4'
+          }
         />
 
         {rendering && (
