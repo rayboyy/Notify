@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { PageAnnotationData, Stroke } from '@shared/schemas'
+import type { PageAnnotationData, Shape, Stroke } from '@shared/schemas'
 import { invalidateStrokePath } from '@renderer/lib/inkEngine'
 
 interface HistoryEntry {
@@ -43,7 +43,9 @@ interface AnnotationState {
   ensurePageLoaded: (pageId: string) => Promise<void>
 
   addStroke: (pageId: string, stroke: Stroke) => void
+  addShape: (pageId: string, shape: Shape) => void
   replacePageStrokes: (pageId: string, nextStrokes: Stroke[]) => void
+  replacePageElements: (pageId: string, nextStrokes: Stroke[], nextShapes: Shape[]) => void
   clearPage: (pageId: string) => void
   mutatePage: (
     pageId: string,
@@ -169,6 +171,13 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     }))
   },
 
+  addShape: (pageId, shape) => {
+    get().mutatePage(pageId, (prev) => ({
+      ...prev,
+      shapes: [...prev.shapes, shape]
+    }))
+  },
+
   replacePageStrokes: (pageId, nextStrokes) => {
     const prev = get().pages[pageId]
     if (prev) {
@@ -177,6 +186,18 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     get().mutatePage(pageId, (p) => ({
       ...p,
       strokes: nextStrokes
+    }))
+  },
+
+  replacePageElements: (pageId, nextStrokes, nextShapes) => {
+    const prev = get().pages[pageId]
+    if (prev) {
+      for (const s of prev.strokes) invalidateStrokePath(s.id)
+    }
+    get().mutatePage(pageId, (p) => ({
+      ...p,
+      strokes: nextStrokes,
+      shapes: nextShapes
     }))
   },
 

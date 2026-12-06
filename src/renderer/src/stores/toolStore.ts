@@ -1,9 +1,33 @@
 import { create } from 'zustand'
+import type { Shape, Stroke } from '@shared/schemas'
 import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
+import type { ProtractorState, RulerState } from '@renderer/lib/shapeEngine'
 
-export type ActiveToolId = 'pen' | 'highlighter' | 'eraser' | 'pan'
+export type ActiveToolId =
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'line'
+  | 'shape'
+  | 'lasso'
+  | 'laser'
+  | 'pan'
+
 export type EraserModeId = 'stroke' | 'partial' | 'highlighter-only'
-export type ToolbarFlyoutId = 'pen' | 'highlighter' | 'eraser' | 'color' | null
+export type ToolbarFlyoutId =
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'shape'
+  | 'lasso'
+  | 'color'
+  | 'more'
+  | null
+
+export interface VectorClipboard {
+  strokes: Stroke[]
+  shapes: Shape[]
+}
 
 export const CURATED_INK_PALETTES = {
   'Dark Slide': ['#f4f4f6', '#f43f5e', '#fbbf24', '#34d399', '#60a5fa', '#c4a7f7', '#fb923c'],
@@ -31,13 +55,33 @@ interface ToolState {
   highlighterColor: string
   highlighterStraightLine: boolean
 
-  // Eraser config (with Noteastic-style granular filter checkboxes!)
+  // Eraser config (granular filter checkboxes!)
   eraserMode: EraserModeId
   eraserSize: number
   erasePen: boolean
   eraseHighlighter: boolean
   eraseLines: boolean
   eraseShapes: boolean
+
+  // Shape & Line config
+  shapeType: Shape['shapeType']
+  shapeStrokeWidth: number
+  shapeFillEnabled: boolean
+  shapeFillOpacity: number
+  shapeDash: 'solid' | 'dashed' | 'dotted'
+
+  // Lasso config (granular element filters + cross-notebook clipboard)
+  lassoMode: 'freehand' | 'rect'
+  lassoPen: boolean
+  lassoHighlighter: boolean
+  lassoShapes: boolean
+  clipboard: VectorClipboard | null
+
+  // Precision Tools (100% Free — Ruler, Protractor, Laser Pointer!)
+  ruler: RulerState
+  protractor: ProtractorState
+  laserMode: 'comet' | 'dot' | 'halo'
+  laserColor: string
 
   // Unlimited pinned color swatches
   colorSwatches: string[]
@@ -75,6 +119,23 @@ interface ToolState {
       >
     >
   ) => void
+  setShapeConfig: (
+    patch: Partial<
+      Pick<
+        ToolState,
+        'shapeType' | 'shapeStrokeWidth' | 'shapeFillEnabled' | 'shapeFillOpacity' | 'shapeDash'
+      >
+    >
+  ) => void
+  setLassoConfig: (
+    patch: Partial<Pick<ToolState, 'lassoMode' | 'lassoPen' | 'lassoHighlighter' | 'lassoShapes'>>
+  ) => void
+  setClipboard: (clip: VectorClipboard | null) => void
+  setRuler: (patch: Partial<RulerState>) => void
+  toggleRuler: () => void
+  setProtractor: (patch: Partial<ProtractorState>) => void
+  toggleProtractor: () => void
+  setLaserConfig: (patch: Partial<Pick<ToolState, 'laserMode' | 'laserColor'>>) => void
   selectColor: (hex: string) => void
   addColorSwatch: (hex: string) => void
   removeColorSwatch: (hex: string) => void
@@ -107,6 +168,37 @@ export const useToolStore = create<ToolState>((set, get) => ({
   eraseLines: true,
   eraseShapes: true,
 
+  shapeType: 'rect',
+  shapeStrokeWidth: 2.5,
+  shapeFillEnabled: false,
+  shapeFillOpacity: 0.16,
+  shapeDash: 'solid',
+
+  lassoMode: 'freehand',
+  lassoPen: true,
+  lassoHighlighter: true,
+  lassoShapes: true,
+  clipboard: null,
+
+  ruler: {
+    visible: false,
+    x: 340,
+    y: 260,
+    angleDeg: 0,
+    length: 440,
+    thickness: 52
+  },
+  protractor: {
+    visible: false,
+    x: 340,
+    y: 280,
+    radius: 130,
+    angleDeg: 0,
+    fullCircle: false
+  },
+  laserMode: 'comet',
+  laserColor: '#f43f5e',
+
   colorSwatches: ['#18181b', '#ef4444', '#d946ef', '#3b82f6', '#10b981', '#f59e0b', '#f4f4f6'],
   activeColor: '#ef4444',
 
@@ -116,9 +208,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
 
   selectTool: (tool) => {
     const { activeTool, openFlyout } = get()
-    // Second-tap / double-press active tool toggles its configuration flyout!
-    if (activeTool === tool && (tool === 'pen' || tool === 'highlighter' || tool === 'eraser')) {
-      set({ openFlyout: openFlyout === tool ? null : tool })
+    const flyoutTools: ActiveToolId[] = ['pen', 'highlighter', 'eraser', 'shape', 'lasso']
+    if (activeTool === tool && flyoutTools.includes(tool)) {
+      const target = tool as ToolbarFlyoutId
+      set({ openFlyout: openFlyout === target ? null : target })
       return
     }
     set({ activeTool: tool, openFlyout: null })
@@ -138,11 +231,25 @@ export const useToolStore = create<ToolState>((set, get) => ({
   setPenConfig: (patch) => set((s) => ({ ...s, ...patch })),
   setHighlighterConfig: (patch) => set((s) => ({ ...s, ...patch })),
   setEraserConfig: (patch) => set((s) => ({ ...s, ...patch })),
+  setShapeConfig: (patch) => set((s) => ({ ...s, ...patch })),
+  setLassoConfig: (patch) => set((s) => ({ ...s, ...patch })),
+  setClipboard: (clipboard) => set({ clipboard }),
+
+  setRuler: (patch) => set((s) => ({ ruler: { ...s.ruler, ...patch } })),
+  toggleRuler: () => set((s) => ({ ruler: { ...s.ruler, visible: !s.ruler.visible }, openFlyout: null })),
+
+  setProtractor: (patch) => set((s) => ({ protractor: { ...s.protractor, ...patch } })),
+  toggleProtractor: () =>
+    set((s) => ({ protractor: { ...s.protractor, visible: !s.protractor.visible }, openFlyout: null })),
+
+  setLaserConfig: (patch) => set((s) => ({ ...s, ...patch })),
 
   selectColor: (hex) => {
     const { activeTool } = get()
     if (activeTool === 'highlighter') {
       set({ highlighterColor: hex })
+    } else if (activeTool === 'laser') {
+      set({ laserColor: hex })
     } else {
       set({ activeColor: hex })
     }

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
+import { Bookmark, Camera, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
 import { pdfCache } from '@renderer/lib/pdfCache'
 import { renderPaperTemplate } from '@renderer/lib/templates'
-import type { PdfEyeCareFilter } from '@renderer/stores/editorStore'
+import { useEditorStore, type PdfEyeCareFilter } from '@renderer/stores/editorStore'
 import { InkLayer } from './InkLayer'
+import { RulerOverlay } from '@renderer/components/tools/RulerOverlay'
+import { ProtractorOverlay } from '@renderer/components/tools/ProtractorOverlay'
+import { LaserOverlay } from '@renderer/components/tools/LaserOverlay'
 
 interface VirtualPageProps {
   page: PageRef
@@ -68,7 +72,33 @@ export function VirtualPage({
   onDelete
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pageContainerRef = useRef<HTMLDivElement | null>(null)
   const [rendering, setRendering] = useState(page.kind === 'pdf')
+  const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
+
+  const handleCopyPageAsImage = async () => {
+    try {
+      const base = canvasRef.current
+      const container = pageContainerRef.current
+      if (!base || !container) return
+      const committed = container.querySelector<HTMLCanvasElement>('canvas[data-layer="committed-ink"]')
+      const out = document.createElement('canvas')
+      out.width = base.width
+      out.height = base.height
+      const ctx = out.getContext('2d')
+      if (!ctx) return
+      ctx.drawImage(base, 0, 0)
+      if (committed && committed.width > 0 && committed.height > 0) {
+        ctx.drawImage(committed, 0, 0, out.width, out.height)
+      }
+      const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/png'))
+      if (!blob) throw new Error('PNG encode failed')
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      toast.success(`Copied Page ${pageIndex + 1} as PNG image`)
+    } catch {
+      toast.error('Could not copy page image to clipboard')
+    }
+  }
 
   const eff = getEffectivePageDimensions(page)
   const displayW = Math.max(1, Math.round(eff.width * zoom))
@@ -188,6 +218,14 @@ export function VirtualPage({
           </button>
           <button
             type="button"
+            onClick={() => void handleCopyPageAsImage()}
+            title="Copy Page as Image"
+            className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onRotate}
             title="Rotate Page 90°"
             className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -215,8 +253,9 @@ export function VirtualPage({
         </div>
       </div>
 
-      {/* Page Surface Container (Layer 0 + Future Ink/Object Layers) */}
+      {/* Page Surface Container (Layer 0 + Ink/Shapes + Precision Tools) */}
       <div
+        ref={pageContainerRef}
         className="relative overflow-hidden rounded-[6px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] ring-1 ring-white/10"
         style={{
           width: displayW,
@@ -232,9 +271,10 @@ export function VirtualPage({
           }}
         />
 
-        {/* Layers 2 & 3: Dual-Canvas High-Speed Digital Ink Engine */}
+        {/* Layers 2 & 3: Dual-Canvas High-Speed Digital Ink & Shapes Engine */}
         <InkLayer
           pageId={page.id}
+          pageIndex={pageIndex}
           widthPt={eff.width}
           heightPt={eff.height}
           zoom={zoom}
@@ -246,6 +286,15 @@ export function VirtualPage({
                 (page.paperColor || '#1b1b22').toLowerCase() !== '#efe5d4'
           }
         />
+
+        {/* Layer 4: Precision Tools (Ruler, Protractor, Laser Pointer) on active page */}
+        {isCurrentPage && (
+          <>
+            <RulerOverlay zoom={zoom} />
+            <ProtractorOverlay zoom={zoom} />
+            <LaserOverlay width={displayW} height={displayH} />
+          </>
+        )}
 
         {rendering && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--bg-surface)]/40 backdrop-blur-[1px]">

@@ -1,0 +1,203 @@
+import { useRef } from 'react'
+import { Circle, RotateCw, X } from 'lucide-react'
+import { useToolStore } from '@renderer/stores/toolStore'
+
+interface ProtractorOverlayProps {
+  zoom: number
+}
+
+export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
+  const protractor = useToolStore((s) => s.protractor)
+  const setProtractor = useToolStore((s) => s.setProtractor)
+  const toggleProtractor = useToolStore((s) => s.toggleProtractor)
+
+  const dragRef = useRef<{
+    mode: 'move' | 'rotate' | 'resize'
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    origAngle: number
+    origRadius: number
+  } | null>(null)
+
+  if (!protractor.visible) return null
+
+  const rPx = protractor.radius * zoom
+  const size = rPx * 2
+
+  const startDrag = (mode: 'move' | 'rotate' | 'resize') => (e: React.PointerEvent) => {
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = {
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: protractor.x,
+      origY: protractor.y,
+      origAngle: protractor.angleDeg,
+      origRadius: protractor.radius
+    }
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current
+    if (!drag) return
+    e.stopPropagation()
+    if (drag.mode === 'move') {
+      setProtractor({
+        x: drag.origX + (e.clientX - drag.startX) / zoom,
+        y: drag.origY + (e.clientY - drag.startY) / zoom
+      })
+    } else if (drag.mode === 'rotate') {
+      const delta = (e.clientX - drag.startX + (e.clientY - drag.startY)) * 0.45
+      setProtractor({ angleDeg: Math.round(((drag.origAngle + delta) % 360 + 360) % 360) })
+    } else if (drag.mode === 'resize') {
+      const delta = (e.clientX - drag.startX) / zoom
+      setProtractor({ radius: Math.max(70, Math.min(260, Math.round(drag.origRadius + delta))) })
+    }
+  }
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!dragRef.current) return
+    e.stopPropagation()
+    dragRef.current = null
+  }
+
+  const maxDeg = protractor.fullCircle ? 360 : 180
+
+  return (
+    <div
+      style={{
+        left: protractor.x * zoom,
+        top: protractor.y * zoom,
+        width: size,
+        height: size,
+        transform: `translate(-50%, -50%) rotate(${protractor.angleDeg}deg)`
+      }}
+      onPointerDown={startDrag('move')}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      className="pointer-events-none absolute z-20 select-none"
+    >
+      <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full overflow-visible">
+        {/* Semicircle or Full Circle Translucent Glass Body */}
+        {protractor.fullCircle ? (
+          <circle
+            cx={rPx}
+            cy={rPx}
+            r={rPx}
+            className="pointer-events-auto cursor-grab fill-[var(--bg-glass)] stroke-[var(--accent)] active:cursor-grabbing"
+            fillOpacity={0.62}
+            strokeWidth={1.6}
+          />
+        ) : (
+          <path
+            d={`M 0 ${rPx} A ${rPx} ${rPx} 0 0 1 ${size} ${rPx} Z`}
+            className="pointer-events-auto cursor-grab fill-[var(--bg-glass)] stroke-[var(--accent)] active:cursor-grabbing"
+            fillOpacity={0.68}
+            strokeWidth={1.6}
+          />
+        )}
+
+        {/* Degree Ticks (every 5° / 15° / 30°) */}
+        {Array.from({ length: maxDeg / 5 + 1 }, (_, i) => {
+          const deg = i * 5
+          if (protractor.fullCircle && deg === 360) return null
+          const rad = (-deg * Math.PI) / 180
+          const major = deg % 30 === 0
+          const mid = deg % 15 === 0
+          const inner = rPx - (major ? 14 : mid ? 9 : 5)
+          const x1 = rPx + Math.cos(rad) * inner
+          const y1 = rPx + Math.sin(rad) * inner
+          const x2 = rPx + Math.cos(rad) * rPx
+          const y2 = rPx + Math.sin(rad) * rPx
+          return (
+            <g key={deg}>
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke="currentColor"
+                className="text-[var(--text-secondary)]"
+                strokeWidth={major ? 1.3 : 0.7}
+              />
+              {major && (
+                <text
+                  x={rPx + Math.cos(rad) * (rPx - 24)}
+                  y={rPx + Math.sin(rad) * (rPx - 24)}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  className="fill-[var(--text-primary)] font-mono text-[9px]"
+                >
+                  {deg}°
+                </text>
+              )}
+            </g>
+          )
+        })}
+
+        {/* Center Crosshair */}
+        <line
+          x1={rPx - 8}
+          y1={rPx}
+          x2={rPx + 8}
+          y2={rPx}
+          stroke="var(--accent)"
+          strokeWidth={1.4}
+        />
+        <line
+          x1={rPx}
+          y1={rPx - 8}
+          x2={rPx}
+          y2={rPx + 8}
+          stroke="var(--accent)"
+          strokeWidth={1.4}
+        />
+      </svg>
+
+      {/* Center Control Pill */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        style={{ left: rPx, top: rPx - 22, transform: 'translate(-50%, -50%)' }}
+        className="pointer-events-auto absolute flex items-center gap-1 rounded-full bg-[var(--bg-surface)]/95 px-2 py-0.5 font-mono text-[10px] text-[var(--text-primary)] shadow-sm ring-1 ring-[var(--border-subtle)]"
+      >
+        <button
+          type="button"
+          onClick={() => setProtractor({ fullCircle: !protractor.fullCircle })}
+          title="Toggle 180° / 360° Protractor"
+          className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
+        >
+          <Circle className="h-2.5 w-2.5 text-[var(--accent)]" />
+          {protractor.fullCircle ? '360°' : '180°'}
+        </button>
+        <button
+          type="button"
+          onPointerDown={startDrag('rotate')}
+          title="Drag to rotate baseline"
+          className="cursor-ew-resize rounded p-0.5 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+        >
+          <RotateCw className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={toggleProtractor}
+          title="Close Protractor"
+          className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+
+      {/* Right Rim Resize Handle */}
+      <button
+        type="button"
+        onPointerDown={startDrag('resize')}
+        title="Drag to resize Protractor radius"
+        style={{ left: size, top: rPx, transform: 'translate(-50%, -50%)' }}
+        className="pointer-events-auto absolute h-3.5 w-3.5 cursor-ew-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
+      />
+    </div>
+  )
+}

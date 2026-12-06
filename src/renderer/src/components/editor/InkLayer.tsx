@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { InkPoint, Stroke } from '@shared/schemas'
+import { toast } from 'sonner'
+import type { InkPoint, Shape, Stroke } from '@shared/schemas'
 import {
   computePointsBBox,
   doesCircleHitStroke,
@@ -8,49 +9,148 @@ import {
   splitStrokeByEraser
 } from '@shared/geometry'
 import { drawStrokeOnContext, PEN_PROFILES } from '@renderer/lib/inkEngine'
+import {
+  doesCircleHitShape,
+  drawShapeOnContext,
+  getShapeBBox,
+  isPointInPolygon,
+  snapPointToProtractor,
+  snapPointToRuler
+} from '@renderer/lib/shapeEngine'
 import { useToolStore } from '@renderer/stores/toolStore'
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
+import { useEditorStore } from '@renderer/stores/editorStore'
+import { LassoOverlay, type LassoSelection } from '@renderer/components/objects/LassoOverlay'
 
 interface InkLayerProps {
   pageId: string
+  pageIndex: number
   widthPt: number
   heightPt: number
   zoom: number
   isDarkPaper: boolean
 }
 
-function makeStrokeId(): string {
-  return `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
 }
 
-export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLayerProps) {
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '')
+  if (clean.length !== 6) return `rgba(196, 167, 247, ${alpha})`
+  const r = parseInt(clean.slice(0, 2), 16)
+  const g = parseInt(clean.slice(2, 4), 16)
+  const b = parseInt(clean.slice(4, 6), 16)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+export function InkLayer({
+  pageId,
+  pageIndex,
+  widthPt,
+  heightPt,
+  zoom,
+  isDarkPaper
+}: InkLayerProps) {
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const activeTool = useToolStore((s) => s.activeTool)
   const eraserSize = useToolStore((s) => s.eraserSize)
   const stylusOnly = useToolStore((s) => s.stylusOnly)
+  const setClipboard = useToolStore((s) => s.setClipboard)
 
   const pageData = useAnnotationStore((s) => s.pages[pageId])
   const ensurePageLoaded = useAnnotationStore((s) => s.ensurePageLoaded)
   const addStroke = useAnnotationStore((s) => s.addStroke)
-  const replacePageStrokes = useAnnotationStore((s) => s.replacePageStrokes)
+  const addShape = useAnnotationStore((s) => s.addShape)
+  const replacePageElements = useAnnotationStore((s) => s.replacePageElements)
+  const mutatePage = useAnnotationStore((s) => s.mutatePage)
 
-  // Live transient drawing refs (zero React re-renders during 240Hz pointermove!)
+  const activeDoc = useEditorStore((s) => s.activeDoc)
+  const nextPageRef = activeDoc?.manifest.pages[pageIndex + 1] ?? null
+
   const activeStrokeRef = useRef<Stroke | null>(null)
+  const activeShapeRef = useRef<Shape | null>(null)
+  const shapeOriginRef = useRef<[number, number] | null>(null)
+  const lassoPointsRef = useRef<Array<[number, number]>>([])
+
   const activePointerIdRef = useRef<number | null>(null)
   const isErasingRef = useRef(false)
-  const eraseWorkingStrokesRef = useRef<Stroke[] | null>(null)
+  const eraseStrokesRef = useRef<Stroke[] | null>(null)
+  const eraseShapesRef = useRef<Shape[] | null>(null)
   const eraseDidMutateRef = useRef(false)
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastHoldOriginRef = useRef<[number, number] | null>(null)
 
   const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
+  const [selection, setSelection] = useState<LassoSelection | null>(null)
+
+  // Clear selection when switching away from lasso
+  useEffect(() => {
+    if (activeTool !== 'lasso' && selection) {
+      setSelection(null)
+    }
+  }, [activeTool, selection])
 
   // Lazy load page annotations on mount
   useEffect(() => {
     void ensurePageLoaded(pageId)
   }, [ensurePageLoaded, pageId])
+
+  // Keyboard shortcuts for active Lasso selection (Delete, Ctrl+C, Ctrl+D, Ctrl+V)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        document.activeElement instanceof HTMLInputElement ||
+        document.activeElement instanceof HTMLTextAreaElement ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable
+      ) {
+        return
+      }
+      if (selection && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault()
+        handleDeleteSelection()
+      } else if (selection && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        handleCopySelectionVector()
+        toast.success('Copied vector selection')
+      } else if (selection && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault()
+        handleDuplicateSelection()
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'v' &&
+        useEditorStore.getState().currentPageIndex === pageIndex
+      ) {
+        const clip = useToolStore.getState().clipboard
+        if (clip && (clip.strokes.length > 0 || clip.shapes.length > 0)) {
+          e.preventDefault()
+          const offset = 24
+          const pastedStrokes: Stroke[] = clip.strokes.map((st) => {
+            const pts: InkPoint[] = st.points.map(([x, y, p]) => [x + offset, y + offset, p])
+            return { ...st, id: makeId('st'), points: pts, bbox: computePointsBBox(pts, st.size) }
+          })
+          const pastedShapes: Shape[] = clip.shapes.map((sh) => ({
+            ...sh,
+            id: makeId('sh'),
+            x: sh.x + offset,
+            y: sh.y + offset,
+            points: sh.points?.map(([px, py]) => [px + offset, py + offset] as [number, number])
+          }))
+          mutatePage(pageId, (prev) => ({
+            ...prev,
+            strokes: [...prev.strokes, ...pastedStrokes],
+            shapes: [...prev.shapes, ...pastedShapes]
+          }))
+          toast.success('Pasted vector elements')
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection, pageData, pageId, pageIndex])
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
   const cssW = Math.max(1, Math.round(widthPt * zoom))
@@ -58,8 +158,7 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
   const backingW = Math.max(1, Math.round(cssW * dpr))
   const backingH = Math.max(1, Math.round(cssH * dpr))
 
-  // Redraw Layer 2 (Committed Ink Canvas) when strokes or zoom change
-  const redrawCommitted = (overrideStrokes?: Stroke[]) => {
+  const redrawCommitted = (overrideStrokes?: Stroke[], overrideShapes?: Shape[]) => {
     const canvas = committedCanvasRef.current
     if (!canvas) return
     if (canvas.width !== backingW || canvas.height !== backingH) {
@@ -75,8 +174,12 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
     ctx.scale(zoom * dpr, zoom * dpr)
 
     const strokes = overrideStrokes ?? pageData?.strokes ?? []
+    const shapes = overrideShapes ?? pageData?.shapes ?? []
     for (const stroke of strokes) {
       drawStrokeOnContext(ctx, stroke, { isLive: false, isDarkPaper })
+    }
+    for (const shape of shapes) {
+      drawShapeOnContext(ctx, shape)
     }
     ctx.restore()
   }
@@ -84,9 +187,8 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
   useEffect(() => {
     redrawCommitted()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageData?.strokes, backingW, backingH, zoom, dpr, isDarkPaper])
+  }, [pageData?.strokes, pageData?.shapes, backingW, backingH, zoom, dpr, isDarkPaper])
 
-  // Ensure live canvas backing store stays synced with zoom
   useEffect(() => {
     const live = liveCanvasRef.current
     if (!live) return
@@ -116,7 +218,48 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
     ctx.restore()
   }
 
-  const getCanonicalPoint = (e: PointerEvent | React.PointerEvent): InkPoint => {
+  const drawLiveShape = (shape: Shape) => {
+    const live = liveCanvasRef.current
+    if (!live) return
+    const ctx = live.getContext('2d')
+    if (!ctx) return
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, live.width, live.height)
+    ctx.scale(zoom * dpr, zoom * dpr)
+    drawShapeOnContext(ctx, shape)
+    ctx.restore()
+  }
+
+  const drawLiveLasso = (pts: Array<[number, number]>, mode: 'freehand' | 'rect') => {
+    const live = liveCanvasRef.current
+    if (!live || pts.length < 2) return
+    const ctx = live.getContext('2d')
+    if (!ctx) return
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, live.width, live.height)
+    ctx.scale(zoom * dpr, zoom * dpr)
+    ctx.strokeStyle = '#c4a7f7'
+    ctx.fillStyle = 'rgba(196, 167, 247, 0.14)'
+    ctx.lineWidth = 1.5 / zoom
+    ctx.setLineDash([5 / zoom, 4 / zoom])
+    ctx.beginPath()
+    if (mode === 'rect') {
+      const [x1, y1] = pts[0]
+      const [x2, y2] = pts[pts.length - 1]
+      ctx.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
+    } else {
+      ctx.moveTo(pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1])
+      ctx.closePath()
+    }
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  const getCanonicalPoint = (e: PointerEvent | React.PointerEvent, allowToolSnap = false): InkPoint => {
     const live = liveCanvasRef.current!
     const rect = live.getBoundingClientRect()
     const x = (e.clientX - rect.left) / zoom
@@ -124,29 +267,41 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
     const toolState = useToolStore.getState()
     const pressure =
       toolState.penPressure && e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5
-    return [x, y, pressure]
+    let pt: InkPoint = [x, y, pressure]
+
+    if (allowToolSnap) {
+      if (toolState.ruler.visible) {
+        const snapped = snapPointToRuler(pt, toolState.ruler)
+        if (snapped.snapped) pt = snapped.point
+      }
+      if (toolState.protractor.visible) {
+        const snapped = snapPointToProtractor(pt, toolState.protractor)
+        if (snapped.snapped) pt = snapped.point
+      }
+    }
+    return pt
   }
 
   const applyEraserAt = (cx: number, cy: number) => {
     const toolState = useToolStore.getState()
-    const current = eraseWorkingStrokesRef.current ?? [...(pageData?.strokes ?? [])]
+    const curStrokes = eraseStrokesRef.current ?? [...(pageData?.strokes ?? [])]
+    const curShapes = eraseShapesRef.current ?? [...(pageData?.shapes ?? [])]
     const radius = toolState.eraserSize / 2
-    const next: Stroke[] = []
+    const nextStrokes: Stroke[] = []
     let mutated = false
 
-    for (const stroke of current) {
-      // Respect Noteastic-style granular eraser filter checkboxes
+    for (const stroke of curStrokes) {
       const isHighlighter = stroke.tool === 'highlighter'
       if (toolState.eraserMode === 'highlighter-only' && !isHighlighter) {
-        next.push(stroke)
+        nextStrokes.push(stroke)
         continue
       }
       if (isHighlighter && !toolState.eraseHighlighter) {
-        next.push(stroke)
+        nextStrokes.push(stroke)
         continue
       }
       if (!isHighlighter && !toolState.erasePen) {
-        next.push(stroke)
+        nextStrokes.push(stroke)
         continue
       }
 
@@ -154,23 +309,42 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
         const res = splitStrokeByEraser(stroke, cx, cy, radius)
         if (res.hit) {
           mutated = true
-          next.push(...res.replacement)
+          nextStrokes.push(...res.replacement)
         } else {
-          next.push(stroke)
+          nextStrokes.push(stroke)
         }
       } else {
         if (doesCircleHitStroke(cx, cy, radius, stroke)) {
           mutated = true
         } else {
-          next.push(stroke)
+          nextStrokes.push(stroke)
         }
       }
     }
 
+    const nextShapes: Shape[] = []
+    for (const shape of curShapes) {
+      const isLineLike =
+        shape.shapeType === 'line' ||
+        shape.shapeType === 'arrow' ||
+        shape.shapeType === 'double-arrow' ||
+        shape.shapeType === 'curved-arrow'
+      const allowErase =
+        toolState.eraserMode !== 'highlighter-only' &&
+        (isLineLike ? toolState.eraseLines : toolState.eraseShapes)
+
+      if (allowErase && doesCircleHitShape(cx, cy, radius, shape)) {
+        mutated = true
+      } else {
+        nextShapes.push(shape)
+      }
+    }
+
     if (mutated) {
-      eraseWorkingStrokesRef.current = next
+      eraseStrokesRef.current = nextStrokes
+      eraseShapesRef.current = nextShapes
       eraseDidMutateRef.current = true
-      redrawCommitted(next)
+      redrawCommitted(nextStrokes, nextShapes)
     }
   }
 
@@ -183,8 +357,9 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
 
   const scheduleHoldToShape = (x: number, y: number) => {
     const toolState = useToolStore.getState()
-    if (!toolState.holdToShape || activeTool !== 'pen') return
-
+    if (!toolState.holdToShape || activeTool !== 'pen' || toolState.ruler.visible || toolState.protractor.visible) {
+      return
+    }
     const origin = lastHoldOriginRef.current
     if (!origin || Math.hypot(x - origin[0], y - origin[1]) > 3.5) {
       lastHoldOriginRef.current = [x, y]
@@ -204,36 +379,80 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
-    if (toolState.activeTool === 'pan') return
+    if (toolState.activeTool === 'pan' || toolState.activeTool === 'laser') return
     if (e.button !== 0 && e.button !== 5) return
-    // True Palm Rejection: ignore finger/palm touch when Stylus Only mode is active
     if (toolState.stylusOnly && e.pointerType === 'touch') return
 
-    // Close open tool flyouts immediately when user starts writing
-    if (toolState.openFlyout) {
-      toolState.setOpenFlyout(null)
-    }
+    if (toolState.openFlyout) toolState.setOpenFlyout(null)
 
     e.currentTarget.setPointerCapture(e.pointerId)
     activePointerIdRef.current = e.pointerId
 
     const isTailEraser = e.pointerType === 'pen' && (e.buttons === 32 || e.button === 5)
-    const pt = getCanonicalPoint(e)
 
     if (toolState.activeTool === 'eraser' || isTailEraser) {
+      const pt = getCanonicalPoint(e, false)
       isErasingRef.current = true
-      eraseWorkingStrokesRef.current = [...(pageData?.strokes ?? [])]
+      eraseStrokesRef.current = [...(pageData?.strokes ?? [])]
+      eraseShapesRef.current = [...(pageData?.shapes ?? [])]
       eraseDidMutateRef.current = false
       applyEraserAt(pt[0], pt[1])
       return
     }
 
+    if (toolState.activeTool === 'lasso') {
+      setSelection(null)
+      const pt = getCanonicalPoint(e, false)
+      lassoPointsRef.current = [[pt[0], pt[1]]]
+      return
+    }
+
+    if (toolState.activeTool === 'line' || toolState.activeTool === 'shape') {
+      const pt = getCanonicalPoint(e, toolState.activeTool === 'line')
+      shapeOriginRef.current = [pt[0], pt[1]]
+      const shapeType = toolState.activeTool === 'line' ? 'line' : toolState.shapeType
+      const fillColor =
+        toolState.shapeFillEnabled && toolState.activeTool === 'shape'
+          ? hexToRgba(toolState.activeColor, toolState.shapeFillOpacity)
+          : 'transparent'
+
+      const shape: Shape = {
+        id: makeId('sh'),
+        shapeType,
+        x: pt[0],
+        y: pt[1],
+        w: 0,
+        h: 0,
+        rotation: 0,
+        points:
+          shapeType === 'line' ||
+          shapeType === 'arrow' ||
+          shapeType === 'double-arrow' ||
+          shapeType === 'curved-arrow'
+            ? [
+                [pt[0], pt[1]],
+                [pt[0], pt[1]]
+              ]
+            : undefined,
+        strokeColor: toolState.activeColor,
+        strokeWidth: toolState.shapeStrokeWidth,
+        fillColor,
+        opacity: 1,
+        dash: toolState.shapeDash,
+        zIndex: (pageData?.shapes.length ?? 0) + (pageData?.strokes.length ?? 0)
+      }
+      activeShapeRef.current = shape
+      drawLiveShape(shape)
+      return
+    }
+
+    // Pen or Highlighter (with automatic magnetic Ruler & Protractor snapping!)
+    const pt = getCanonicalPoint(e, true)
     const isHighlighter = toolState.activeTool === 'highlighter'
     const preset = isHighlighter ? null : PEN_PROFILES[toolState.penStyle]
-    const existingCount = pageData?.strokes.length ?? 0
 
     const stroke: Stroke = {
-      id: makeStrokeId(),
+      id: makeId('st'),
       tool: isHighlighter ? 'highlighter' : toolState.penStyle,
       color: isHighlighter ? toolState.highlighterColor : toolState.activeColor,
       size: isHighlighter ? toolState.highlighterSize : toolState.penSize,
@@ -245,7 +464,7 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
       blendMode: isHighlighter ? 'multiply' : 'source-over',
       points: [pt],
       bbox: computePointsBBox([pt], isHighlighter ? toolState.highlighterSize : toolState.penSize),
-      zIndex: existingCount
+      zIndex: (pageData?.strokes.length ?? 0) + (pageData?.shapes.length ?? 0)
     }
 
     activeStrokeRef.current = stroke
@@ -255,7 +474,6 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
-
     if (toolState.activeTool === 'eraser') {
       const rect = e.currentTarget.getBoundingClientRect()
       setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top })
@@ -263,13 +481,60 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
 
     if (activePointerIdRef.current !== e.pointerId) return
 
-    const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
-
     if (isErasingRef.current) {
+      const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
       for (const ce of coalesced) {
-        const pt = getCanonicalPoint(ce)
+        const pt = getCanonicalPoint(ce, false)
         applyEraserAt(pt[0], pt[1])
       }
+      return
+    }
+
+    if (toolState.activeTool === 'lasso') {
+      const pt = getCanonicalPoint(e, false)
+      lassoPointsRef.current.push([pt[0], pt[1]])
+      drawLiveLasso(lassoPointsRef.current, toolState.lassoMode)
+      return
+    }
+
+    if (activeShapeRef.current && shapeOriginRef.current) {
+      const [ox, oy] = shapeOriginRef.current
+      const pt = getCanonicalPoint(e, toolState.activeTool === 'line')
+      let ex = pt[0]
+      let ey = pt[1]
+
+      const shape = activeShapeRef.current
+      if (shape.points) {
+        // Shift snaps line/arrow angles to 15° increments
+        if (e.shiftKey) {
+          const dist = Math.hypot(ex - ox, ey - oy)
+          const snappedAngle = Math.round(Math.atan2(ey - oy, ex - ox) / (Math.PI / 12)) * (Math.PI / 12)
+          ex = ox + Math.cos(snappedAngle) * dist
+          ey = oy + Math.sin(snappedAngle) * dist
+        }
+        shape.points = [
+          [ox, oy],
+          [ex, ey]
+        ]
+        shape.x = ox
+        shape.y = oy
+        shape.w = ex - ox
+        shape.h = ey - oy
+      } else {
+        let w = ex - ox
+        let h = ey - oy
+        if (e.shiftKey) {
+          const side = Math.max(Math.abs(w), Math.abs(h))
+          w = Math.sign(w || 1) * side
+          h = Math.sign(h || 1) * side
+        }
+        shape.x = ox
+        shape.y = oy
+        shape.w = w
+        shape.h = h
+      }
+
+      drawLiveShape(shape)
       return
     }
 
@@ -278,7 +543,7 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
 
     if (stroke.tool === 'highlighter' && toolState.highlighterStraightLine) {
       const start = stroke.points[0]
-      const end = getCanonicalPoint(e)
+      const end = getCanonicalPoint(e, true)
       const angle = Math.abs((Math.atan2(end[1] - start[1], end[0] - start[0]) * 180) / Math.PI)
       const ey = angle < 8 || angle > 172 ? start[1] : end[1]
       stroke.points = [start, [end[0], ey, 0.5]]
@@ -286,15 +551,15 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
       return
     }
 
+    const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
     for (const ce of coalesced) {
-      const pt = getCanonicalPoint(ce)
+      const pt = getCanonicalPoint(ce, true)
       const prev = stroke.points[stroke.points.length - 1]
       if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.75) {
         stroke.points.push(pt)
       }
       scheduleHoldToShape(pt[0], pt[1])
     }
-
     drawLiveStroke(stroke)
   }
 
@@ -304,47 +569,256 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
     activePointerIdRef.current = null
     lastHoldOriginRef.current = null
 
+    const toolState = useToolStore.getState()
+
     if (isErasingRef.current) {
       isErasingRef.current = false
-      if (eraseDidMutateRef.current && eraseWorkingStrokesRef.current) {
-        replacePageStrokes(pageId, eraseWorkingStrokesRef.current)
+      if (eraseDidMutateRef.current && eraseStrokesRef.current && eraseShapesRef.current) {
+        replacePageElements(pageId, eraseStrokesRef.current, eraseShapesRef.current)
       }
-      eraseWorkingStrokesRef.current = null
+      eraseStrokesRef.current = null
+      eraseShapesRef.current = null
       eraseDidMutateRef.current = false
+      return
+    }
+
+    if (toolState.activeTool === 'lasso') {
+      const rawPts = lassoPointsRef.current
+      lassoPointsRef.current = []
+      clearLiveCanvas()
+      if (rawPts.length < 2 || !pageData) return
+
+      const polygon: Array<[number, number]> =
+        toolState.lassoMode === 'rect'
+          ? (() => {
+              const [x1, y1] = rawPts[0]
+              const [x2, y2] = rawPts[rawPts.length - 1]
+              return [
+                [Math.min(x1, x2), Math.min(y1, y2)],
+                [Math.max(x1, x2), Math.min(y1, y2)],
+                [Math.max(x1, x2), Math.max(y1, y2)],
+                [Math.min(x1, x2), Math.max(y1, y2)]
+              ]
+            })()
+          : rawPts
+
+      const hitStrokeIds: string[] = []
+      const hitShapeIds: string[] = []
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+
+      const expand = (b: [number, number, number, number]) => {
+        if (b[0] < minX) minX = b[0]
+        if (b[1] < minY) minY = b[1]
+        if (b[2] > maxX) maxX = b[2]
+        if (b[3] > maxY) maxY = b[3]
+      }
+
+      for (const st of pageData.strokes) {
+        const isHL = st.tool === 'highlighter'
+        if (isHL && !toolState.lassoHighlighter) continue
+        if (!isHL && !toolState.lassoPen) continue
+        const cx = (st.bbox[0] + st.bbox[2]) / 2
+        const cy = (st.bbox[1] + st.bbox[3]) / 2
+        if (
+          isPointInPolygon(cx, cy, polygon) ||
+          st.points.some(([px, py]) => isPointInPolygon(px, py, polygon))
+        ) {
+          hitStrokeIds.push(st.id)
+          expand(st.bbox)
+        }
+      }
+
+      if (toolState.lassoShapes) {
+        for (const sh of pageData.shapes) {
+          const b = getShapeBBox(sh)
+          const cx = (b[0] + b[2]) / 2
+          const cy = (b[1] + b[3]) / 2
+          if (isPointInPolygon(cx, cy, polygon)) {
+            hitShapeIds.push(sh.id)
+            expand(b)
+          }
+        }
+      }
+
+      if (hitStrokeIds.length > 0 || hitShapeIds.length > 0) {
+        setSelection({
+          strokeIds: hitStrokeIds,
+          shapeIds: hitShapeIds,
+          bbox: [minX, minY, maxX, maxY]
+        })
+      }
+      return
+    }
+
+    if (activeShapeRef.current) {
+      const shape = activeShapeRef.current
+      activeShapeRef.current = null
+      shapeOriginRef.current = null
+      clearLiveCanvas()
+      if (Math.hypot(shape.w, shape.h) >= 4) {
+        addShape(pageId, shape)
+      }
       return
     }
 
     const stroke = activeStrokeRef.current
     activeStrokeRef.current = null
     clearLiveCanvas()
-
     if (stroke && stroke.points.length > 0) {
       const quantized = quantizePoints(stroke.points)
-      const committed: Stroke = {
+      addStroke(pageId, {
         ...stroke,
         points: quantized,
         bbox: computePointsBBox(quantized, stroke.size)
-      }
-      addStroke(pageId, committed)
+      })
     }
   }
 
-  const isPanMode = activeTool === 'pan'
+  // Lasso Operations
+  const handleMoveSelection = (dx: number, dy: number) => {
+    if (!selection || !pageData) return
+    const nextStrokes = pageData.strokes.map((st) => {
+      if (!selection.strokeIds.includes(st.id)) return st
+      const pts: InkPoint[] = st.points.map(([x, y, p]) => [
+        Math.round((x + dx) * 10) / 10,
+        Math.round((y + dy) * 10) / 10,
+        p
+      ])
+      return { ...st, points: pts, bbox: computePointsBBox(pts, st.size) }
+    })
+    const nextShapes = pageData.shapes.map((sh) => {
+      if (!selection.shapeIds.includes(sh.id)) return sh
+      return {
+        ...sh,
+        x: sh.x + dx,
+        y: sh.y + dy,
+        points: sh.points?.map(([px, py]) => [px + dx, py + dy] as [number, number])
+      }
+    })
+    replacePageElements(pageId, nextStrokes, nextShapes)
+    setSelection({
+      ...selection,
+      bbox: [
+        selection.bbox[0] + dx,
+        selection.bbox[1] + dy,
+        selection.bbox[2] + dx,
+        selection.bbox[3] + dy
+      ]
+    })
+  }
+
+  const handleRecolorSelection = (target: 'pen' | 'highlighter' | 'shape', hex: string) => {
+    if (!selection || !pageData) return
+    const nextStrokes = pageData.strokes.map((st) => {
+      if (!selection.strokeIds.includes(st.id)) return st
+      if (target === 'highlighter' && st.tool === 'highlighter') return { ...st, color: hex }
+      if (target === 'pen' && st.tool !== 'highlighter') return { ...st, color: hex }
+      return st
+    })
+    const nextShapes = pageData.shapes.map((sh) => {
+      if (!selection.shapeIds.includes(sh.id) || target !== 'shape') return sh
+      return {
+        ...sh,
+        strokeColor: hex,
+        fillColor: sh.fillColor !== 'transparent' ? hexToRgba(hex, 0.16) : 'transparent'
+      }
+    })
+    replacePageElements(pageId, nextStrokes, nextShapes)
+  }
+
+  const handleCopySelectionVector = () => {
+    if (!selection || !pageData) return
+    setClipboard({
+      strokes: pageData.strokes.filter((s) => selection.strokeIds.includes(s.id)),
+      shapes: pageData.shapes.filter((s) => selection.shapeIds.includes(s.id))
+    })
+  }
+
+  const handleDuplicateSelection = () => {
+    if (!selection || !pageData) return
+    const offset = 20
+    const dupStrokes: Stroke[] = pageData.strokes
+      .filter((s) => selection.strokeIds.includes(s.id))
+      .map((st) => {
+        const pts: InkPoint[] = st.points.map(([x, y, p]) => [x + offset, y + offset, p])
+        return { ...st, id: makeId('st'), points: pts, bbox: computePointsBBox(pts, st.size) }
+      })
+    const dupShapes: Shape[] = pageData.shapes
+      .filter((s) => selection.shapeIds.includes(s.id))
+      .map((sh) => ({
+        ...sh,
+        id: makeId('sh'),
+        x: sh.x + offset,
+        y: sh.y + offset,
+        points: sh.points?.map(([px, py]) => [px + offset, py + offset] as [number, number])
+      }))
+
+    replacePageElements(
+      pageId,
+      [...pageData.strokes, ...dupStrokes],
+      [...pageData.shapes, ...dupShapes]
+    )
+    setSelection({
+      strokeIds: dupStrokes.map((s) => s.id),
+      shapeIds: dupShapes.map((s) => s.id),
+      bbox: [
+        selection.bbox[0] + offset,
+        selection.bbox[1] + offset,
+        selection.bbox[2] + offset,
+        selection.bbox[3] + offset
+      ]
+    })
+  }
+
+  const handleTransferNextPage = async () => {
+    if (!selection || !pageData || !nextPageRef) return
+    const movingStrokes = pageData.strokes.filter((s) => selection.strokeIds.includes(s.id))
+    const movingShapes = pageData.shapes.filter((s) => selection.shapeIds.includes(s.id))
+    const remainingStrokes = pageData.strokes.filter((s) => !selection.strokeIds.includes(s.id))
+    const remainingShapes = pageData.shapes.filter((s) => !selection.shapeIds.includes(s.id))
+
+    await ensurePageLoaded(nextPageRef.id)
+    replacePageElements(pageId, remainingStrokes, remainingShapes)
+    mutatePage(nextPageRef.id, (prev) => ({
+      ...prev,
+      strokes: [...prev.strokes, ...movingStrokes],
+      shapes: [...prev.shapes, ...movingShapes]
+    }))
+    setSelection(null)
+    toast.success(`Transferred selection to Page ${pageIndex + 2}`)
+  }
+
+  const handleDeleteSelection = () => {
+    if (!selection || !pageData) return
+    replacePageElements(
+      pageId,
+      pageData.strokes.filter((s) => !selection.strokeIds.includes(s.id)),
+      pageData.shapes.filter((s) => !selection.shapeIds.includes(s.id))
+    )
+    setSelection(null)
+  }
+
+  const isPassThrough = activeTool === 'pan' || activeTool === 'laser'
 
   return (
     <div
-      className={`absolute inset-0 ${isPanMode ? 'pointer-events-none' : 'pointer-events-auto'}`}
-      style={{ touchAction: isPanMode || stylusOnly ? 'auto' : 'none' }}
+      className={`absolute inset-0 ${isPassThrough ? 'pointer-events-none' : 'pointer-events-auto'}`}
+      style={{ touchAction: isPassThrough || stylusOnly ? 'auto' : 'none' }}
     >
-      {/* Layer 2: Committed Ink Canvas */}
+      {/* Layer 2: Committed Ink & Shapes Canvas */}
       <canvas
         ref={committedCanvasRef}
+        data-layer="committed-ink"
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
 
-      {/* Layer 3: Active Live Stroke Canvas */}
+      {/* Layer 3: Active Live Stroke / Shape / Lasso Canvas */}
       <canvas
         ref={liveCanvasRef}
+        data-layer="live-ink"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishInteraction}
@@ -366,6 +840,25 @@ export function InkLayer({ pageId, widthPt, heightPt, zoom, isDarkPaper }: InkLa
             top: eraserCursor.y,
             transform: 'translate(-50%, -50%)'
           }}
+        />
+      )}
+
+      {/* Active Lasso Selection Box + Per-Type Recolor & Actions */}
+      {selection && pageData && (
+        <LassoOverlay
+          selection={selection}
+          strokes={pageData.strokes}
+          shapes={pageData.shapes}
+          zoom={zoom}
+          isDarkPaper={isDarkPaper}
+          canTransferNext={nextPageRef !== null}
+          onMoveCommit={handleMoveSelection}
+          onRecolor={handleRecolorSelection}
+          onDuplicate={handleDuplicateSelection}
+          onCopyVector={handleCopySelectionVector}
+          onTransferNextPage={() => void handleTransferNextPage()}
+          onDelete={handleDeleteSelection}
+          onClear={() => setSelection(null)}
         />
       )}
     </div>

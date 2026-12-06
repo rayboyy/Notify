@@ -5,20 +5,28 @@ import {
   ArrowUpToLine,
   Check,
   ChevronDown,
+  Compass,
   Eraser,
   Hand,
   Highlighter,
+  Lasso,
+  Minus,
+  MoreHorizontal,
   PenTool,
   Pipette,
   Plus,
   Redo2,
+  Ruler,
+  Shapes,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Undo2,
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
+import { SHAPE_LIST } from '@renderer/lib/shapeEngine'
 import {
   CURATED_INK_PALETTES,
   useToolStore,
@@ -53,6 +61,20 @@ export function FloatingToolbar() {
     eraserSize,
     erasePen,
     eraseHighlighter,
+    eraseLines,
+    eraseShapes,
+    shapeType,
+    shapeStrokeWidth,
+    shapeFillEnabled,
+    shapeDash,
+    lassoMode,
+    lassoPen,
+    lassoHighlighter,
+    lassoShapes,
+    ruler,
+    protractor,
+    laserMode,
+    laserColor,
     colorSwatches,
     activeColor,
     stylusOnly,
@@ -63,6 +85,11 @@ export function FloatingToolbar() {
     setPenConfig,
     setHighlighterConfig,
     setEraserConfig,
+    setShapeConfig,
+    setLassoConfig,
+    toggleRuler,
+    toggleProtractor,
+    setLaserConfig,
     selectColor,
     addColorSwatch,
     removeColorSwatch,
@@ -115,15 +142,26 @@ export function FloatingToolbar() {
         if (key === 'p') selectTool('pen')
         else if (key === 'h') selectTool('highlighter')
         else if (key === 'e') selectTool('eraser')
+        else if (key === 'l') selectTool('line')
+        else if (key === 's') selectTool('shape')
+        else if (key === 'a') selectTool('lasso')
+        else if (key === 'k') selectTool('laser')
+        else if (key === 'r') toggleRuler()
+        else if (key === 'g') toggleProtractor()
         else if (key === 'v') selectTool('pan')
         else if (key === 'escape') setOpenFlyout(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [redo, selectTool, setOpenFlyout, undo])
+  }, [redo, selectTool, setOpenFlyout, toggleProtractor, toggleRuler, undo])
 
-  const currentColor = activeTool === 'highlighter' ? highlighterColor : activeColor
+  const currentColor =
+    activeTool === 'highlighter'
+      ? highlighterColor
+      : activeTool === 'laser'
+        ? laserColor
+        : activeColor
 
   const handleEyeDropper = async () => {
     if (!window.EyeDropper) {
@@ -156,6 +194,9 @@ export function FloatingToolbar() {
     { id: 'pen', label: 'Pen', shortcut: 'P', Icon: PenTool },
     { id: 'highlighter', label: 'Highlighter', shortcut: 'H', Icon: Highlighter },
     { id: 'eraser', label: 'Eraser', shortcut: 'E', Icon: Eraser },
+    { id: 'line', label: 'Line', shortcut: 'L', Icon: Minus },
+    { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes },
+    { id: 'lasso', label: 'Lasso', shortcut: 'A', Icon: Lasso },
     { id: 'pan', label: 'Pan', shortcut: 'V', Icon: Hand }
   ]
 
@@ -197,7 +238,8 @@ export function FloatingToolbar() {
         {/* Core Drawing Tools with layoutId gliding pill */}
         {tools.map(({ id, label, shortcut, Icon }) => {
           const active = activeTool === id
-          const hasFlyout = id === 'pen' || id === 'highlighter' || id === 'eraser'
+          const hasFlyout =
+            id === 'pen' || id === 'highlighter' || id === 'eraser' || id === 'shape' || id === 'lasso'
           return (
             <button
               key={id}
@@ -305,6 +347,21 @@ export function FloatingToolbar() {
           ) : (
             <ArrowDownToLine className="h-3.5 w-3.5" strokeWidth={1.75} />
           )}
+        </button>
+
+        {/* More Precision Tools Menu (Laser, Ruler, Protractor — 100% Free!) */}
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'more' ? null : 'more')}
+          title="More Tools: Laser Pointer (K), Ruler (R), Protractor (G)"
+          aria-label="More precision tools"
+          className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+            openFlyout === 'more' || activeTool === 'laser' || ruler.visible || protractor.visible
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
         </button>
 
         {saveStatus !== 'idle' && (
@@ -604,6 +661,38 @@ export function FloatingToolbar() {
                     {eraseHighlighter && <Check className="h-3 w-3" strokeWidth={2.5} />}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setEraserConfig({ eraseLines: !eraseLines })}
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="text-[var(--text-secondary)]">Lines &amp; Arrows</span>
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded ${
+                      eraseLines
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {eraseLines && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEraserConfig({ eraseShapes: !eraseShapes })}
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="text-[var(--text-secondary)]">Shapes</span>
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded ${
+                      eraseShapes
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {eraseShapes && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                  </span>
+                </button>
               </div>
 
               <button
@@ -614,6 +703,244 @@ export function FloatingToolbar() {
                 <Trash2 className="h-3.5 w-3.5" />
                 Clear Page {currentPageIndex + 1}
               </button>
+            </motion.div>
+          )}
+
+          {openFlyout === 'shape' && (
+            <motion.div
+              key="flyout-shape"
+              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              transition={TRANSITION_POPOVER}
+              className={`notify-glass absolute left-36 ${flyoutPositionClass} z-50 w-80 rounded-2xl p-4 text-[12px]`}
+            >
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                16 Geometric Shapes &amp; Vectors
+              </p>
+              <div className="grid max-h-44 grid-cols-2 gap-1 overflow-y-auto pr-1">
+                {SHAPE_LIST.map((sh) => (
+                  <button
+                    key={sh.id}
+                    type="button"
+                    onClick={() => setShapeConfig({ shapeType: sh.id })}
+                    className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition-colors ${
+                      shapeType === sh.id
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    {sh.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-3 space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] text-[var(--text-secondary)]">
+                    <span>Stroke Width</span>
+                    <span className="font-mono tabular-nums">{shapeStrokeWidth} pt</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={12}
+                    step={0.5}
+                    value={shapeStrokeWidth}
+                    onChange={(e) => setShapeConfig({ shapeStrokeWidth: Number(e.target.value) })}
+                    className="w-full accent-[var(--accent)]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {(['solid', 'dashed', 'dotted'] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setShapeConfig({ shapeDash: d })}
+                      className={`rounded-lg border py-1 text-[11px] capitalize ${
+                        shapeDash === d
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShapeConfig({ shapeFillEnabled: !shapeFillEnabled })}
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1 hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="text-[var(--text-secondary)]">Translucent Fill</span>
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded ${
+                      shapeFillEnabled
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'border border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {shapeFillEnabled && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                  </span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {openFlyout === 'lasso' && (
+            <motion.div
+              key="flyout-lasso"
+              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              transition={TRANSITION_POPOVER}
+              className={`notify-glass absolute left-48 ${flyoutPositionClass} z-50 w-60 rounded-2xl p-4 text-[12px]`}
+            >
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Lasso Mode
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['freehand', 'rect'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setLassoConfig({ lassoMode: m })}
+                    className={`rounded-lg border py-1.5 text-[11px] font-medium capitalize ${
+                      lassoMode === m
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m === 'rect' ? 'Rectangle' : 'Freehand'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-3 space-y-1 border-t border-[var(--border-subtle)] pt-2.5">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Include in Selection
+                </p>
+                {[
+                  { label: 'Pen Strokes', val: lassoPen, toggle: () => setLassoConfig({ lassoPen: !lassoPen }) },
+                  {
+                    label: 'Highlighter',
+                    val: lassoHighlighter,
+                    toggle: () => setLassoConfig({ lassoHighlighter: !lassoHighlighter })
+                  },
+                  {
+                    label: 'Shapes & Lines',
+                    val: lassoShapes,
+                    toggle: () => setLassoConfig({ lassoShapes: !lassoShapes })
+                  }
+                ].map((row) => (
+                  <button
+                    key={row.label}
+                    type="button"
+                    onClick={row.toggle}
+                    className="flex w-full items-center justify-between rounded-lg px-2 py-1 hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="text-[var(--text-secondary)]">{row.label}</span>
+                    <span
+                      className={`flex h-4 w-4 items-center justify-center rounded ${
+                        row.val
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'border border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {row.val && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+
+          {openFlyout === 'more' && (
+            <motion.div
+              key="flyout-more"
+              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
+              transition={TRANSITION_POPOVER}
+              className={`notify-glass absolute right-0 ${flyoutPositionClass} z-50 w-64 rounded-2xl p-3 text-[12px]`}
+            >
+              <p className="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Precision Tools
+              </p>
+
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTool(activeTool === 'laser' ? 'pen' : 'laser')
+                    setOpenFlyout(null)
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                    activeTool === 'laser'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-rose-400" />
+                    Laser Pointer
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">K</kbd>
+                </button>
+
+                {activeTool === 'laser' && (
+                  <div className="grid grid-cols-3 gap-1 px-2 pb-1">
+                    {(['comet', 'dot', 'halo'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setLaserConfig({ laserMode: m })}
+                        className={`rounded-md border py-1 text-[10px] capitalize ${
+                          laserMode === m
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={toggleRuler}
+                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                    ruler.visible
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Ruler className="h-4 w-4 text-[var(--accent)]" />
+                    Ruler (Edge Snap)
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">R</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleProtractor}
+                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                    protractor.visible
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Compass className="h-4 w-4 text-[var(--accent)]" />
+                    Protractor (Arc Snap)
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">G</kbd>
+                </button>
+              </div>
             </motion.div>
           )}
 

@@ -5,6 +5,11 @@ import {
   recognizeHeldShape,
   splitStrokeByEraser
 } from '../../src/shared/geometry'
+import {
+  isPointInPolygon,
+  snapPointToProtractor,
+  snapPointToRuler
+} from '../../src/renderer/src/lib/shapeEngine'
 import type { InkPoint, Stroke } from '../../src/shared/schemas'
 
 describe('Phase 5 Vector Geometry, Partial Split-Eraser & Hold-to-Shape', () => {
@@ -64,5 +69,29 @@ describe('Phase 5 Vector Geometry, Partial Split-Eraser & Hold-to-Shape', () => 
     const snapped = recognizeHeldShape(roughCircle)
     expect(snapped?.kind).toBe('ellipse')
     expect(snapped?.points.length).toBeGreaterThan(20)
+  })
+
+  it('magnetically snaps pen points onto Ruler edges and Protractor circular rim', () => {
+    const ruler = { visible: true, x: 300, y: 200, angleDeg: 0, length: 400, thickness: 50 }
+    // Top edge of horizontal ruler is y = 175
+    const nearTop = snapPointToRuler([250, 169, 0.5], ruler, 16)
+    expect(nearTop.snapped).toBe(true)
+    expect(Math.round(nearTop.point[1])).toBe(175)
+
+    const protractor = { visible: true, x: 300, y: 300, radius: 100, angleDeg: 0, fullCircle: false }
+    // Point directly above center near rim (300, 195) should snap to radius 100 -> y = 200
+    const nearRim = snapPointToProtractor([300, 195, 0.5], protractor, 16)
+    expect(nearRim.snapped).toBe(true)
+    expect(Math.round(nearRim.point[1])).toBe(200)
+    expect(nearRim.angleDeg).toBeCloseTo(90, 0)
+
+    expect(
+      isPointInPolygon(50, 50, [
+        [0, 0],
+        [100, 0],
+        [100, 100],
+        [0, 100]
+      ])
+    ).toBe(true)
   })
 })
