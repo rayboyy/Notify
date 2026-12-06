@@ -1,13 +1,35 @@
+import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
 import { Check, FolderOpen, FolderSync, HardDrive, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { ACCENT_META, THEME_META } from '@shared/settingsSchema'
+import type { VaultStats } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { SPRING_SNAPPY, TRANSITION_VIEW } from '@renderer/lib/motion'
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export function ShellHome() {
   const { settings, load, setTheme, setAccent, setMica, setReduceAnimations } = useSettingsStore()
+  const [stats, setStats] = useState<VaultStats | null>(null)
   const versions = window.notifyAPI.versions
+
+  useEffect(() => {
+    const refresh = () => {
+      void window.notifyAPI.vault
+        .getStats()
+        .then(setStats)
+        .catch(() => setStats(null))
+    }
+    refresh()
+    return window.notifyAPI.vault.onChanged(() => {
+      refresh()
+    })
+  }, [settings.vaultPath])
 
   const handleOpenInExplorer = async () => {
     if (!settings.vaultPath) return
@@ -59,15 +81,21 @@ export function ShellHome() {
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-[18px] font-semibold tracking-tight text-[var(--text-primary)]">
-                    Local Notify Vault Ready
+                    Local Notify Vault Synced
                   </h1>
                   <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                    Phase 1 Shell
+                    Live Watcher
                   </span>
                 </div>
                 <p className="mt-1 font-mono text-[12px] text-[var(--text-secondary)]">
                   {settings.vaultPath}
                 </p>
+                {stats && (
+                  <p className="mt-2 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                    {stats.folderCount} folders · {stats.pdfCount} PDFs · {stats.notebookCount}{' '}
+                    notebooks · {stats.totalPages} pages · {formatBytes(stats.totalBytes)}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -229,7 +257,7 @@ export function ShellHome() {
 
         <footer className="flex items-center justify-between px-1 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
           <span>Electron {versions.electron} · Chromium {versions.chrome} · Node {versions.node}</span>
-          <span>Zero Database · Atomic JSON Persistence</span>
+          <span>Zero Database · Atomic JSON/Gzip Sidecars</span>
         </footer>
       </div>
     </motion.main>

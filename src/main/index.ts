@@ -1,7 +1,15 @@
 import { app, BrowserWindow } from 'electron'
 import { loadSettings } from './settings'
 import { createMainWindow, getMainWindow } from './window'
-import { registerIpcHandlers } from './ipc/registerHandlers'
+import {
+  activateVault,
+  getActiveVaultRoot,
+  registerIpcHandlers,
+  stopVaultWatcher
+} from './ipc/registerHandlers'
+import { registerVaultProtocolHandler, registerVaultSchemePrivilege } from './protocol'
+
+registerVaultSchemePrivilege()
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
@@ -17,8 +25,16 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.notify.desktop')
+    registerVaultProtocolHandler(getActiveVaultRoot)
     registerIpcHandlers()
+
     const settings = await loadSettings()
+    if (settings.vaultPath) {
+      await activateVault(settings.vaultPath).catch(() => {
+        // Vault folder may have been moved/unmounted; user can re-select in UI
+      })
+    }
+
     createMainWindow(settings)
 
     app.on('activate', async () => {
@@ -27,6 +43,10 @@ if (!gotSingleInstanceLock) {
         createMainWindow(latest)
       }
     })
+  })
+
+  app.on('before-quit', () => {
+    void stopVaultWatcher()
   })
 
   app.on('window-all-closed', () => {
