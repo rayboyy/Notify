@@ -186,14 +186,14 @@ export const useToolStore = create<ToolState>((set, get) => ({
     x: 340,
     y: 260,
     angleDeg: 0,
-    length: 440,
-    thickness: 52
+    length: 520,
+    thickness: 78
   },
   protractor: {
     visible: false,
     x: 340,
-    y: 280,
-    radius: 130,
+    y: 300,
+    radius: 185,
     angleDeg: 0,
     fullCircle: false
   },

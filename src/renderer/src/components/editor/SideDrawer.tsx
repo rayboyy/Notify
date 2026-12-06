@@ -87,7 +87,7 @@ export function SideDrawer({ onOpenImportPages }: { onOpenImportPages?: () => vo
       animate={{ width: 264, opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
       transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 backdrop-blur-md"
+      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
       {/* Tabs Header */}
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-2">

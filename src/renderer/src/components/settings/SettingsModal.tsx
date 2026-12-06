@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { ACCENT_META, THEME_META } from '@shared/settingsSchema'
+import { ACCENT_META, MATERIAL_META, THEME_META } from '@shared/settingsSchema'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { useToolStore } from '@renderer/stores/toolStore'
@@ -30,7 +30,8 @@ interface SettingsModalProps {
 type SettingsTab = 'appearance' | 'vault' | 'pen' | 'about'
 
 export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalProps) {
-  const { settings, load, setTheme, setAccent, setMica, setReduceAnimations } = useSettingsStore()
+  const { settings, load, setTheme, setAccent, setMaterial, setMica, setReduceAnimations } =
+    useSettingsStore()
   const { currentPath, refresh, goHome } = useLibraryStore()
   const { stylusOnly, holdToShape, penPressure, toggleStylusOnly, setPenConfig } = useToolStore()
 
@@ -176,6 +177,36 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                               />
                             </button>
                           ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Surface Material (Menus &amp; Panels)
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {MATERIAL_META.map((m) => {
+                            const active = (settings.surfaceMaterial ?? 'solid-matte') === m.id
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => void setMaterial(m.id)}
+                                className={`flex flex-col rounded-xl border p-3 text-left transition-colors ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                                  {m.label}
+                                </span>
+                                <span className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                  {m.description}
+                                </span>
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
 

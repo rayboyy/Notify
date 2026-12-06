@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Bookmark, Camera, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
@@ -75,7 +75,6 @@ export function VirtualPage({
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pageContainerRef = useRef<HTMLDivElement | null>(null)
-  const [rendering, setRendering] = useState(page.kind === 'pdf')
   const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
   const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
 
@@ -118,33 +117,29 @@ export function VirtualPage({
     if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
       const taskKey = `slot_${page.id}`
       let cancelled = false
-      setRendering(true)
-
-      void pdfCache
-        .renderPageToCanvas(
-          pdfRelPath,
-          page.pdfPageIndex,
-          zoom * boostFactor,
-          page.rotation,
-          canvas,
-          taskKey
-        )
-        .then(() => {
-          if (!cancelled) setRendering(false)
-        })
-        .catch(() => {
-          if (!cancelled) setRendering(false)
-        })
+      const timer = window.setTimeout(() => {
+        if (cancelled) return
+        void pdfCache
+          .renderPageToCanvas(
+            pdfRelPath,
+            page.pdfPageIndex!,
+            zoom * boostFactor,
+            page.rotation,
+            canvas,
+            taskKey
+          )
+          .catch(() => {})
+      }, 45)
 
       return () => {
         cancelled = true
+        window.clearTimeout(timer)
         pdfCache.cancelTask(taskKey)
       }
     }
 
     if (page.kind === 'image' && page.imageAsset && activeEntry) {
       let cancelled = false
-      setRendering(true)
       const prefix = activeEntry.relDir ? `${activeEntry.relDir}/` : ''
       const assetUrl = pdfCache.buildVaultUrl(
         `${prefix}${NOTIFY_INTERNAL_DIR}/items/${activeEntry.id}/assets/${page.imageAsset}`
@@ -177,10 +172,6 @@ export function VirtualPage({
           }
           ctx.restore()
         }
-        setRendering(false)
-      }
-      img.onerror = () => {
-        if (!cancelled) setRendering(false)
       }
       img.src = assetUrl
       return () => {
@@ -199,7 +190,6 @@ export function VirtualPage({
       page.lineColor,
       page.lineSpacing
     )
-    setRendering(false)
     return undefined
   }, [
     boostFactor,
@@ -305,18 +295,21 @@ export function VirtualPage({
       {/* Page Surface Container (Layer 0 + Ink/Shapes + Precision Tools) */}
       <div
         ref={pageContainerRef}
+        data-page-id={page.id}
+        data-page-index={pageIndex}
         className="relative overflow-hidden rounded-[6px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] ring-1 ring-white/10"
         style={{
           width: displayW,
           height: displayH,
-          backgroundColor: page.kind === 'pdf' ? '#ffffff' : page.paperColor || '#1b1b22'
+          transition: 'width 150ms cubic-bezier(0.22, 1, 0.36, 1), height 150ms cubic-bezier(0.22, 1, 0.36, 1)',
+          backgroundColor: page.kind === 'pdf' || page.kind === 'image' ? '#ffffff' : page.paperColor || '#1b1b22'
         }}
       >
         <canvas
           ref={canvasRef}
           className="block h-full w-full"
           style={{
-            filter: page.kind === 'pdf' ? FILTER_CSS[pdfFilter] : 'none'
+            filter: page.kind === 'pdf' || page.kind === 'image' ? FILTER_CSS[pdfFilter] : 'none'
           }}
         />
 
@@ -353,12 +346,6 @@ export function VirtualPage({
             <ProtractorOverlay zoom={zoom} />
             <LaserOverlay width={displayW} height={displayH} />
           </>
-        )}
-
-        {rendering && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--bg-surface)]/40 backdrop-blur-[1px]">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent" />
-          </div>
         )}
       </div>
     </div>

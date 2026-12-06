@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs'
 import { join } from 'path'
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { LineCapStyle, PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import getStroke from 'perfect-freehand'
 import type { PageAnnotationData, PageRef, Shape, Stroke } from '@shared/schemas'
 import type { VaultService } from '../storage/vaultService'
@@ -48,13 +48,18 @@ export function parsePageRange(customRange: string, totalPages: number): number[
 }
 
 function outlineToSvgPath(outline: number[][]): string {
-  if (outline.length === 0) return ''
-  const d: Array<string | number> = ['M', outline[0][0].toFixed(2), outline[0][1].toFixed(2), 'L']
-  for (let i = 1; i < outline.length; i++) {
-    d.push(outline[i][0].toFixed(2), outline[i][1].toFixed(2))
+  if (outline.length < 3) return ''
+  const [firstX, firstY] = outline[0]
+  const parts: string[] = [`M ${firstX.toFixed(2)} ${firstY.toFixed(2)}`]
+  for (let i = 0; i < outline.length; i++) {
+    const [x0, y0] = outline[i]
+    const [x1, y1] = outline[(i + 1) % outline.length]
+    const mx = ((x0 + x1) / 2).toFixed(2)
+    const my = ((y0 + y1) / 2).toFixed(2)
+    parts.push(`Q ${x0.toFixed(2)} ${y0.toFixed(2)} ${mx} ${my}`)
   }
-  d.push('Z')
-  return d.join(' ')
+  parts.push('Z')
+  return parts.join(' ')
 }
 
 function drawVectorStrokeOnPdf(
@@ -65,7 +70,19 @@ function drawVectorStrokeOnPdf(
   if (stroke.points.length === 0) return
   const c = parseHexToRgb(stroke.color)
 
-  if (stroke.dash !== 'solid' || stroke.points.length === 1) {
+  if (stroke.points.length === 1) {
+    const [x, y] = stroke.points[0]
+    pdfPage.drawCircle({
+      x,
+      y: pageHeight - y,
+      size: Math.max(0.8, stroke.size / 2),
+      color: rgb(c.r, c.g, c.b),
+      opacity: stroke.opacity
+    })
+    return
+  }
+
+  if (stroke.dash !== 'solid') {
     for (let i = 0; i < stroke.points.length - 1; i++) {
       const [x1, y1] = stroke.points[i]
       const [x2, y2] = stroke.points[i + 1]
@@ -75,7 +92,8 @@ function drawVectorStrokeOnPdf(
         thickness: Math.max(0.8, stroke.size),
         color: rgb(c.r, c.g, c.b),
         opacity: stroke.opacity,
-        dashArray: stroke.dash === 'dashed' ? [6, 4] : stroke.dash === 'dotted' ? [1.5, 4] : undefined
+        lineCap: LineCapStyle.Round,
+        dashArray: stroke.dash === 'dashed' ? [6, 4] : [1.5, 4]
       })
     }
     return
@@ -84,8 +102,8 @@ function drawVectorStrokeOnPdf(
   const outline = getStroke(stroke.points, {
     size: stroke.size,
     thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
-    smoothing: stroke.smoothing,
-    streamline: stroke.streamline,
+    smoothing: Math.max(0.55, stroke.smoothing),
+    streamline: Math.max(0.45, stroke.streamline),
     simulatePressure: !stroke.points.some((p) => p[2] > 0 && p[2] !== 0.5)
   })
   const svgPath = outlineToSvgPath(outline)
@@ -209,6 +227,32 @@ export async function exportAnnotatedPdf(
       if (pageRef.kind === 'pdf' && sourcePdfDoc && typeof pageRef.pdfPageIndex === 'number') {
         const [copied] = await outDoc.copyPages(sourcePdfDoc, [pageRef.pdfPageIndex])
         pdfPage = outDoc.addPage(copied)
+      } else if (pageRef.kind === 'image' && pageRef.imageAsset) {
+        pdfPage = outDoc.addPage([pageRef.width, pageRef.height])
+        pdfPage.drawRectangle({
+          x: 0,
+          y: 0,
+          width: pageRef.width,
+          height: pageRef.height,
+          color: rgb(1, 1, 1)
+        })
+        try {
+          const imgPath = join(sidecarDir, 'assets', pageRef.imageAsset)
+          const imgBytes = await fs.readFile(imgPath)
+          const lower = pageRef.imageAsset.toLowerCase()
+          const embedded =
+            lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+              ? await outDoc.embedJpg(imgBytes)
+              : await outDoc.embedPng(imgBytes)
+          pdfPage.drawImage(embedded, {
+            x: 0,
+            y: 0,
+            width: pageRef.width,
+            height: pageRef.height
+          })
+        } catch {
+          // Keep clean white page if asset missing
+        }
       } else {
         pdfPage = outDoc.addPage([pageRef.width, pageRef.height])
         const bg = parseHexToRgb(pageRef.paperColor || '#ffffff')

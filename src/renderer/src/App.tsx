@@ -54,7 +54,7 @@ export default function App() {
             {!loaded ? null : showOnboarding ? (
               <OnboardingModal key="onboarding" />
             ) : activeDoc ? (
-              <EditorWorkspace key={`editor-${activeDoc.entry.id}`} />
+              <EditorWorkspace key="editor-workspace" />
             ) : (
               <LibraryWorkspace key="library-workspace" />
             )}
@@ -74,13 +74,12 @@ export default function App() {
           offset={20}
           toastOptions={{
             style: {
-              background: 'var(--bg-glass)',
-              border: '1px solid var(--border-subtle)',
+              background: 'var(--bg-material)',
+              border: '1px solid var(--border-strong)',
               color: 'var(--text-primary)',
-              backdropFilter: 'blur(20px) saturate(160%)',
               boxShadow: 'var(--shadow-float)',
               fontFamily: 'var(--font-sans)',
-              fontSize: '13px',
+              fontSize: '13.5px',
               borderRadius: '12px'
             }
           }}

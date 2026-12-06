@@ -1,6 +1,12 @@
 /* ============================================================================
-   GLOBAL SHELL, AMBIENT DEPTH & WINDOWS CHROME UTILITIES
+   GLOBAL SHELL, SOLID MATERIAL SURFACES & ZERO-LAG RENDERING
    ============================================================================ */
+
+html {
+  font-size: 16.5px;
+  -webkit-font-smoothing: subpixel-antialiased;
+  text-rendering: geometricPrecision;
+}
 
 html,
 body,
@@ -9,43 +15,20 @@ body,
   margin: 0;
   overflow: hidden;
   user-select: none;
+  font-family: var(--font-sans);
 }
 
 /* Smooth theme color shifts without dragging transform/layout */
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  transition: background-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
-    color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Windows 11 Mica mode lets native backdrop shine subtly through canvas */
-:root[data-mica="true"][data-theme="dark-studio"] body,
-:root[data-mica="true"][data-theme="oled-black"] body {
-  background-color: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
-}
-
-:root[data-mica="true"][data-theme="light-paper"] body,
-:root[data-mica="true"][data-theme="warm-sepia"] body {
-  background-color: color-mix(in srgb, var(--bg-canvas) 88%, transparent);
-}
-
-/* Subtle ambient radial lighting mesh inspired by dark studio surfaces */
+/* Clean ambient background (zero GPU-heavy SVG grain or backdrop-blur lag!) */
 .notify-ambient-bg {
-  background-image:
-    radial-gradient(62% 52% at 18% 8%, var(--ambient-glow-1), transparent 72%),
-    radial-gradient(54% 48% at 84% 90%, var(--ambient-glow-2), transparent 70%);
-}
-
-/* Subtle tactile 2% film grain overlay (non-interactive, zero perf cost) */
-.notify-grain::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  opacity: var(--grain-opacity);
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-color: var(--bg-canvas);
 }
 
 /* Electron frameless titlebar drag helpers */
@@ -57,18 +40,18 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* Frosted glass surface */
-.notify-glass {
-  background: var(--bg-glass);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid var(--border-subtle);
+/* Solid Opaque Material Surface (replaces glass everywhere for sharp contrast & 120fps perf) */
+.notify-glass,
+.notify-material {
+  background: var(--bg-material);
+  border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-float);
 }
 
-/* Tabular numerals for counters, timestamps, zoom %, and ruler readouts */
+/* Crisp tabular numerals for counters, timestamps, zoom %, and ruler readouts */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1;
 }
 
 /* Crisp keyboard focus rings */
@@ -79,8 +62,8 @@ body {
 
 /* Slim modern scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
 }
 
 ::-webkit-scrollbar-track {
@@ -88,14 +71,14 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  background: color-mix(in srgb, var(--text-secondary) 65%, transparent);
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -105,7 +88,7 @@ body {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
   background: var(--bg-elevated);
   outline: none;
@@ -115,19 +98,19 @@ body {
 .notify-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   border-radius: 999px;
   background: var(--accent);
   border: 2px solid var(--bg-surface);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   cursor: pointer;
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 140ms ease;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease;
 }
 
 .notify-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
-  box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 8px rgba(0, 0, 0, 0.45);
+  transform: scale(1.16);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 .notify-slider::-webkit-slider-thumb:active {

@@ -81,22 +81,22 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
       className="pointer-events-none absolute z-20 select-none"
     >
       <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full overflow-visible">
-        {/* Semicircle or Full Circle Translucent Glass Body */}
+        {/* Semicircle or Full Circle High-Contrast Protractor Body */}
         {protractor.fullCircle ? (
           <circle
             cx={rPx}
             cy={rPx}
             r={rPx}
-            className="pointer-events-auto cursor-grab fill-[var(--bg-glass)] stroke-[var(--accent)] active:cursor-grabbing"
-            fillOpacity={0.62}
-            strokeWidth={1.6}
+            className="pointer-events-auto cursor-grab fill-[var(--bg-surface)] stroke-[var(--accent)] active:cursor-grabbing"
+            fillOpacity={0.86}
+            strokeWidth={2.2}
           />
         ) : (
           <path
             d={`M 0 ${rPx} A ${rPx} ${rPx} 0 0 1 ${size} ${rPx} Z`}
-            className="pointer-events-auto cursor-grab fill-[var(--bg-glass)] stroke-[var(--accent)] active:cursor-grabbing"
-            fillOpacity={0.68}
-            strokeWidth={1.6}
+            className="pointer-events-auto cursor-grab fill-[var(--bg-surface)] stroke-[var(--accent)] active:cursor-grabbing"
+            fillOpacity={0.88}
+            strokeWidth={2.2}
           />
         )}
 
@@ -107,7 +107,7 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
           const rad = (-deg * Math.PI) / 180
           const major = deg % 30 === 0
           const mid = deg % 15 === 0
-          const inner = rPx - (major ? 14 : mid ? 9 : 5)
+          const inner = rPx - (major ? 18 : mid ? 12 : 7)
           const x1 = rPx + Math.cos(rad) * inner
           const y1 = rPx + Math.sin(rad) * inner
           const x2 = rPx + Math.cos(rad) * rPx
@@ -120,16 +120,16 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
                 x2={x2}
                 y2={y2}
                 stroke="currentColor"
-                className="text-[var(--text-secondary)]"
-                strokeWidth={major ? 1.3 : 0.7}
+                className="text-[var(--text-primary)]"
+                strokeWidth={major ? 1.8 : 0.95}
               />
               {major && (
                 <text
-                  x={rPx + Math.cos(rad) * (rPx - 24)}
-                  y={rPx + Math.sin(rad) * (rPx - 24)}
+                  x={rPx + Math.cos(rad) * (rPx - 34)}
+                  y={rPx + Math.sin(rad) * (rPx - 34)}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  className="fill-[var(--text-primary)] font-mono text-[9px]"
+                  className="fill-[var(--text-primary)] text-[13px] font-bold tabular-nums"
                 >
                   {deg}°
                 </text>
@@ -160,33 +160,33 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
       {/* Center Control Pill */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        style={{ left: rPx, top: rPx - 22, transform: 'translate(-50%, -50%)' }}
-        className="pointer-events-auto absolute flex items-center gap-1 rounded-full bg-[var(--bg-surface)]/95 px-2 py-0.5 font-mono text-[10px] text-[var(--text-primary)] shadow-sm ring-1 ring-[var(--border-subtle)]"
+        style={{ left: rPx, top: rPx - 28, transform: 'translate(-50%, -50%)' }}
+        className="pointer-events-auto absolute flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] font-bold text-[var(--text-primary)] shadow-md tabular-nums"
       >
         <button
           type="button"
           onClick={() => setProtractor({ fullCircle: !protractor.fullCircle })}
           title="Toggle 180° / 360° Protractor"
-          className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)]"
         >
-          <Circle className="h-2.5 w-2.5 text-[var(--accent)]" />
+          <Circle className="h-3.5 w-3.5 text-[var(--accent)]" />
           {protractor.fullCircle ? '360°' : '180°'}
         </button>
         <button
           type="button"
           onPointerDown={startDrag('rotate')}
           title="Drag to rotate baseline"
-          className="cursor-ew-resize rounded p-0.5 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+          className="cursor-ew-resize rounded p-1 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
         >
-          <RotateCw className="h-3 w-3" />
+          <RotateCw className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onClick={toggleProtractor}
           title="Close Protractor"
-          className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
-          <X className="h-3 w-3" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -196,7 +196,7 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
         onPointerDown={startDrag('resize')}
         title="Drag to resize Protractor radius"
         style={{ left: size, top: rPx, transform: 'translate(-50%, -50%)' }}
-        className="pointer-events-auto absolute h-3.5 w-3.5 cursor-ew-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
+        className="pointer-events-auto absolute h-4.5 w-4.5 cursor-ew-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-md"
       />
     </div>
   )

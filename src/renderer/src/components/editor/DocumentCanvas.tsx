@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEditorStore } from '@renderer/stores/editorStore'
+import { useToolStore } from '@renderer/stores/toolStore'
 import { SPRING_SNAPPY, TRANSITION_VIEW } from '@renderer/lib/motion'
 import { getEffectivePageDimensions, VirtualPage } from './VirtualPage'
 
@@ -30,6 +31,7 @@ export function DocumentCanvas() {
     deletePage
   } = useEditorStore()
 
+  const activeTool = useToolStore((s) => s.activeTool)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 1000, height: 700 })
   const [editingPageNum, setEditingPageNum] = useState(false)
@@ -56,22 +58,48 @@ export function DocumentCanvas() {
     return () => ro.disconnect()
   }, [])
 
-  // Auto-calculate zoom when Fit Width or Fit Page is active
+  // Keep page horizontally centered inside the free-pan workspace on open
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || panningLock) return
+    requestAnimationFrame(() => {
+      if (el.scrollWidth > el.clientWidth) {
+        el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) / 2)
+      }
+    })
+  }, [activeDoc?.entry.id, layoutMode, panningLock])
+
+  // Auto-calculate zoom when Fit Width or Fit Page is active (including exact 2-page rectangular spreads!)
   useEffect(() => {
     if (!activeDoc || pages.length === 0 || zoomMode === 'custom') return
-    const refPage = pages[currentPageIndex] ?? pages[0]
-    const eff = getEffectivePageDimensions(refPage)
-    const padX = layoutMode === 'spread' ? 96 : 80
-    const padY = 96
+    const spreadLeft =
+      layoutMode === 'spread' ? Math.floor(currentPageIndex / 2) * 2 : currentPageIndex
+    const leftPage = pages[spreadLeft] ?? pages[0]
+    const rightPage =
+      layoutMode === 'spread' && spreadLeft + 1 < pages.length ? pages[spreadLeft + 1] : null
+    const leftEff = getEffectivePageDimensions(leftPage)
+    const rightEff = rightPage ? getEffectivePageDimensions(rightPage) : null
+
+    const totalW =
+      layoutMode === 'spread' && rightEff
+        ? leftEff.width + rightEff.width + 24
+        : leftEff.width
+    const maxH =
+      layoutMode === 'spread' && rightEff
+        ? Math.max(leftEff.height, rightEff.height)
+        : leftEff.height
+
+    const padX = layoutMode === 'spread' ? 140 : 88
+    const padY = 128
 
     if (zoomMode === 'fit-width') {
-      const targetW = layoutMode === 'spread' ? (viewportSize.width - padX) / 2 : viewportSize.width - padX
-      const computed = Math.min(2.4, Math.max(0.35, targetW / eff.width))
+      const targetW = Math.max(240, viewportSize.width - padX)
+      const computed = Math.min(2.4, Math.max(0.28, targetW / totalW))
       setZoom(computed, 'fit-width')
     } else if (zoomMode === 'fit-page') {
-      const targetW = layoutMode === 'spread' ? (viewportSize.width - padX) / 2 : viewportSize.width - padX
-      const targetH = viewportSize.height - padY
-      const computed = Math.min(2.4, Math.max(0.35, Math.min(targetW / eff.width, targetH / eff.height)))
+      const targetW = Math.max(240, viewportSize.width - padX)
+      const targetH = Math.max(240, viewportSize.height - padY)
+      const computed = Math.min(2.4, Math.max(0.28, Math.min(targetW / totalW, targetH / maxH)))
       setZoom(computed, 'fit-page')
     }
   }, [activeDoc, currentPageIndex, layoutMode, pages, setZoom, viewportSize.height, viewportSize.width, zoomMode])
@@ -172,25 +200,27 @@ export function DocumentCanvas() {
   }
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (panningLock) return
-    if (e.button === 1 || (spacePanning && e.button === 0)) {
-      e.preventDefault()
-      const el = scrollRef.current
-      if (!el) return
-      panDragRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        scrollLeft: el.scrollLeft,
-        scrollTop: el.scrollTop
-      }
+    const wantsPan =
+      e.button === 1 || (e.button === 0 && (spacePanning || activeTool === 'pan'))
+    if (!wantsPan) return
+    e.preventDefault()
+    const el = scrollRef.current
+    if (!el) return
+    panDragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop
     }
   }
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const drag = panDragRef.current
     const el = scrollRef.current
-    if (!drag || !el || panningLock) return
-    el.scrollLeft = drag.scrollLeft - (e.clientX - drag.x)
+    if (!drag || !el) return
+    if (!panningLock) {
+      el.scrollLeft = drag.scrollLeft - (e.clientX - drag.x)
+    }
     el.scrollTop = drag.scrollTop - (e.clientY - drag.y)
   }
 
@@ -212,6 +242,8 @@ export function DocumentCanvas() {
   const spreadLeftIdx = layoutMode === 'spread' ? Math.floor(currentPageIndex / 2) * 2 : currentPageIndex
   const spreadRightIdx = spreadLeftIdx + 1 < pages.length ? spreadLeftIdx + 1 : null
 
+  const isPanCursor = spacePanning || activeTool === 'pan'
+
   return (
     <div className="relative flex-1 overflow-hidden">
       <div
@@ -224,12 +256,22 @@ export function DocumentCanvas() {
         onMouseLeave={handleMouseUp}
         className={`h-full w-full overflow-auto ${
           panningLock ? 'overflow-x-hidden' : ''
-        } ${spacePanning && !panningLock ? 'cursor-grab active:cursor-grabbing' : ''}`}
+        } ${isPanCursor ? 'cursor-grab active:cursor-grabbing' : ''}`}
       >
+        <motion.div
+          key={activeDoc.entry.id}
+          initial={{ opacity: 0.72 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          className="min-h-full"
+        >
         {layoutMode === 'vertical' ? (
           <div
-            className="relative mx-auto w-full py-6"
-            style={{ height: virtualizer.getTotalSize() + 48 }}
+            className="relative mx-auto py-8"
+            style={{
+              height: virtualizer.getTotalSize() + 96,
+              minWidth: panningLock ? '100%' : `${Math.max(viewportSize.width + 360, 1200)}px`
+            }}
           >
             {virtualizer.getVirtualItems().map((vRow) => {
               const page = pages[vRow.index]
@@ -244,7 +286,7 @@ export function DocumentCanvas() {
                     width: '100%',
                     transform: `translateY(${vRow.start + 24}px)`
                   }}
-                  className="flex justify-center px-6"
+                  className="flex justify-center px-12"
                 >
                   <VirtualPage
                     page={page}
@@ -309,6 +351,7 @@ export function DocumentCanvas() {
             </AnimatePresence>
           </div>
         )}
+        </motion.div>
       </div>
 
       {/* Horizontal / Spread Prev-Next Floating Arrows */}
@@ -319,7 +362,7 @@ export function DocumentCanvas() {
             disabled={currentPageIndex === 0}
             onClick={() => jumpToPage(currentPageIndex - (layoutMode === 'spread' ? 2 : 1))}
             aria-label="Previous page"
-            className="notify-glass fixed left-5 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-primary)] transition-opacity hover:scale-105 disabled:opacity-25"
+            className="notify-material absolute left-4 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-primary)] transition-transform hover:scale-105 disabled:opacity-25"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -332,7 +375,7 @@ export function DocumentCanvas() {
             }
             onClick={() => jumpToPage(currentPageIndex + (layoutMode === 'spread' ? 2 : 1))}
             aria-label="Next page"
-            className="notify-glass fixed right-5 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-primary)] transition-opacity hover:scale-105 disabled:opacity-25"
+            className="notify-material absolute right-4 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-primary)] transition-transform hover:scale-105 disabled:opacity-25"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
@@ -340,7 +383,7 @@ export function DocumentCanvas() {
       )}
 
       {/* Bottom-Right Floating Controls: Jump-to-Top (v1.5) + Clickable Page Number Pill (v1.11) */}
-      <div className="fixed bottom-5 right-6 z-30 flex items-center gap-2">
+      <div className="absolute bottom-5 right-6 z-30 flex items-center gap-2">
         <AnimatePresence>
           {currentPageIndex >= 2 && (
             <motion.button

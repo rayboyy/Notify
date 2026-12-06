@@ -18,6 +18,13 @@ export const AccentIdSchema = z.enum([
   'silver'
 ])
 
+export const SurfaceMaterialIdSchema = z.enum([
+  'solid-matte',
+  'elevated-card',
+  'crisp-border',
+  'soft-tinted'
+])
+
 export const WindowBoundsSchema = z.object({
   x: z.number().int().optional(),
   y: z.number().int().optional(),
@@ -30,6 +37,7 @@ export const AppSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   theme: ThemeIdSchema.default('dark-studio'),
   accent: AccentIdSchema.default('lavender'),
+  surfaceMaterial: SurfaceMaterialIdSchema.default('solid-matte'),
   useMicaBackdrop: z.boolean().default(false),
   reduceAnimations: z.boolean().default(false),
   vaultPath: z.string().nullable().default(null),
@@ -54,6 +62,7 @@ export const AppSettingsPatchSchema = z.object({
   schemaVersion: z.literal(1).optional(),
   theme: ThemeIdSchema.optional(),
   accent: AccentIdSchema.optional(),
+  surfaceMaterial: SurfaceMaterialIdSchema.optional(),
   useMicaBackdrop: z.boolean().optional(),
   reduceAnimations: z.boolean().optional(),
   vaultPath: z.string().nullable().optional(),
@@ -64,6 +73,7 @@ export const AppSettingsPatchSchema = z.object({
 
 export type ThemeId = z.infer<typeof ThemeIdSchema>
 export type AccentId = z.infer<typeof AccentIdSchema>
+export type SurfaceMaterialId = z.infer<typeof SurfaceMaterialIdSchema>
 export type WindowBounds = z.infer<typeof WindowBoundsSchema>
 export type AppSettings = z.infer<typeof AppSettingsSchema>
 export type AppSettingsPatch = z.infer<typeof AppSettingsPatchSchema>
@@ -125,4 +135,31 @@ export const ACCENT_META: Array<{
   { id: 'indigo', label: 'Indigo', color: '#818cf8' },
   { id: 'emerald', label: 'Emerald', color: '#10b981' },
   { id: 'silver', label: 'Silver', color: '#e4e4e7' }
+]
+
+export const MATERIAL_META: Array<{
+  id: SurfaceMaterialId
+  label: string
+  description: string
+}> = [
+  {
+    id: 'solid-matte',
+    label: 'Solid Matte',
+    description: 'Clean opaque studio surfaces with crisp contrast'
+  },
+  {
+    id: 'elevated-card',
+    label: 'Elevated Depth',
+    description: 'Layered matte panels with deeper elevation shadows'
+  },
+  {
+    id: 'crisp-border',
+    label: 'High-Contrast Ink',
+    description: 'Sharper borders for maximum light & dark clarity'
+  },
+  {
+    id: 'soft-tinted',
+    label: 'Accent Tinted',
+    description: 'Subtle accent-infused matte panels and popovers'
+  }
 ]

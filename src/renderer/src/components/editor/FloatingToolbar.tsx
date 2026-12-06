@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowDownToLine,
   ArrowUpToLine,
-  Check,
   ChevronDown,
   Compass,
   Eraser,
@@ -34,7 +33,6 @@ import { toast } from 'sonner'
 import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
 import { SHAPE_LIST } from '@renderer/lib/shapeEngine'
 import {
-  CURATED_INK_PALETTES,
   useToolStore,
   type ActiveToolId,
   type EraserModeId
@@ -42,6 +40,7 @@ import {
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { SPRING_SNAPPY, TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { getCopiedImage } from '@renderer/components/objects/ObjectsLayer'
 import {
   HighlighterLivePreview,
   PenLivePreview,
@@ -49,6 +48,16 @@ import {
   StudioSlider,
   StudioToggle
 } from './StudioFlyoutControls'
+
+const SPECTRUM_SWATCHES = [
+  '#1a080d', '#333336', '#6b6b70', '#a3a3a8', '#f5f5f5', '#ffffff',
+  '#fde047', '#f59e0b', '#ef4444', '#f472b6', '#c084fc', '#7e22ce',
+  '#84cc16', '#22c55e', '#2d7a64', '#60a5fa', '#6366f1', '#3730a3',
+  '#dc2626', '#2563eb', '#facc15', '#00ff2a', '#ec4899', '#65e812',
+  '#00f5d4', '#a855f7', '#38bdf8', '#0f172a', '#4f46e5', '#fbbf24',
+  '#ff0000', '#ff6b00', '#16e600', '#a21caf', '#be185d', '#9d174d',
+  '#831843', '#6b21a8', '#7c3aed', '#14b8a6'
+]
 
 declare global {
   interface Window {
@@ -123,6 +132,7 @@ export function FloatingToolbar() {
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
 
   const [customHex, setCustomHex] = useState('#c4a7f7')
+  const [showCustomColorInput, setShowCustomColorInput] = useState(false)
   const [recording, setRecording] = useState(false)
   const [recordSec, setRecordSec] = useState(0)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -219,6 +229,27 @@ export function FloatingToolbar() {
     try {
       const buf = await file.arrayBuffer()
       if (buf.byteLength === 0) throw new Error('Empty image file')
+      // Measure natural image dimensions so pasted images preserve their exact aspect ratio!
+      let w = 280
+      let h = 190
+      try {
+        const objUrl = URL.createObjectURL(file)
+        const dim = await new Promise<{ nw: number; nh: number }>((resolve, reject) => {
+          const im = new Image()
+          im.onload = () => resolve({ nw: im.naturalWidth, nh: im.naturalHeight })
+          im.onerror = reject
+          im.src = objUrl
+        })
+        URL.revokeObjectURL(objUrl)
+        if (dim.nw > 0 && dim.nh > 0) {
+          const maxW = 340
+          const scale = Math.min(1, maxW / dim.nw)
+          w = Math.max(80, Math.round(dim.nw * scale))
+          h = Math.max(60, Math.round(dim.nh * scale))
+        }
+      } catch {
+        // fallback dimensions
+      }
       const ext = file.type.split('/')[1]?.replace('svg+xml', 'svg') || 'png'
       const assetFileName = await window.notifyAPI.annotations.saveAsset(
         activeDoc.entry.relDir,
@@ -234,8 +265,8 @@ export function FloatingToolbar() {
             id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
             x: 110,
             y: 140,
-            w: 280,
-            h: 190,
+            w,
+            h,
             assetFileName,
             opacity: 1,
             borderRadius: 8,
@@ -243,7 +274,7 @@ export function FloatingToolbar() {
           }
         ]
       }))
-      toast.success('Image added to page')
+      toast.success('Image pasted to page')
     } catch {
       toast.error('Could not insert image (file may be unreadable)')
     }
@@ -308,7 +339,7 @@ export function FloatingToolbar() {
     }
   }
 
-  // Global Ctrl+V Windows Clipboard Image Paste
+  // Global Ctrl+V Windows Clipboard Image Paste (supports both OS clipboard & internal Cut/Copy image!)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (
@@ -318,16 +349,35 @@ export function FloatingToolbar() {
         return
       }
       const items = e.clipboardData?.items
-      if (!items) return
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile()
-          if (file) {
-            e.preventDefault()
-            void insertImageFile(file)
-            break
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile()
+            if (file) {
+              e.preventDefault()
+              void insertImageFile(file)
+              return
+            }
           }
         }
+      }
+      // Fallback: paste internally Cut/Copied image onto current page
+      const internalImg = getCopiedImage()
+      if (internalImg && currentPage) {
+        e.preventDefault()
+        mutatePage(currentPage.id, (prev) => ({
+          ...prev,
+          images: [
+            ...prev.images,
+            {
+              ...internalImg,
+              id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              x: internalImg.x + 20,
+              y: internalImg.y + 20
+            }
+          ]
+        }))
+        toast.success('Pasted image onto page')
       }
     }
     window.addEventListener('paste', onPaste)
@@ -1211,99 +1261,115 @@ export function FloatingToolbar() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
               transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute right-4 ${flyoutPositionClass} z-50 w-[304px] rounded-2xl p-4 text-[12px]`}
+              className={`notify-material absolute right-4 ${flyoutPositionClass} z-50 w-[296px] rounded-2xl p-4 text-[12px]`}
             >
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Color Studio &amp; Palettes
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleEyeDropper()}
-                    className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--bg-hover)]"
-                  >
-                    <Pipette className="h-3 w-3 text-[var(--accent)]" />
-                    Eyedropper
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOpenFlyout(null)}
-                    aria-label="Close color studio"
-                    className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+              {/* Screenshot-Exact 6-Column Large Circular Color Grid + Dashed '+' Button */}
+              <div className="grid grid-cols-6 gap-2.5">
+                {SPECTRUM_SWATCHES.map((hex) => {
+                  const selected = currentColor.toLowerCase() === hex.toLowerCase()
+                  const isLight =
+                    hex === '#ffffff' ||
+                    hex === '#f5f5f5' ||
+                    hex === '#fde047' ||
+                    hex === '#facc15' ||
+                    hex === '#00f5d4'
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      title={hex}
+                      onClick={() => {
+                        selectColor(hex)
+                        setOpenFlyout(null)
+                      }}
+                      className={`flex h-8 w-8 items-center justify-center rounded-full border border-black/15 shadow-xs transition-transform hover:scale-110 ${
+                        selected
+                          ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    >
+                      {selected && (
+                        <ChevronDown
+                          className={`h-4 w-4 ${isLight ? 'text-black/85' : 'text-white'}`}
+                          strokeWidth={2.75}
+                        />
+                      )}
+                    </button>
+                  )
+                })}
 
-              {/* Clean Custom Color Picker Row (no squished native input!) */}
-              <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 p-1.5">
-                <label
-                  title="Open system color wheel"
-                  className="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/20 shadow-inner transition-transform hover:scale-105"
-                  style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7' }}
-                >
-                  <input
-                    type="color"
-                    value={/^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7'}
-                    onChange={(e) => setCustomHex(e.target.value)}
-                    className="sr-only"
-                  />
-                </label>
-                <input
-                  type="text"
-                  value={customHex}
-                  onChange={(e) => setCustomHex(e.target.value)}
-                  placeholder="#c4a7f7"
-                  className="min-w-0 flex-1 bg-transparent px-1.5 font-mono text-[12px] font-medium text-[var(--text-primary)] focus:outline-none"
-                />
+                {/* Dashed '+' circle right inside the 6-column grid */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (/^#[0-9a-fA-F]{6}$/.test(customHex)) {
-                      addColorSwatch(customHex)
-                      setOpenFlyout(null)
-                    }
-                  }}
-                  className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                  title="Custom Hex / Color Wheel"
+                  onClick={() => setShowCustomColorInput((v) => !v)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-dashed border-[var(--accent)] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
                 >
-                  Pin
+                  <Plus className="h-4 w-4" strokeWidth={2.5} />
                 </button>
               </div>
 
-              <div className="mt-3.5 space-y-3">
-                {Object.entries(CURATED_INK_PALETTES).map(([name, colors]) => (
-                  <div key={name}>
-                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      {name}
-                    </p>
-                    <div className="grid grid-cols-7 gap-2">
-                      {colors.map((hex) => {
-                        const selected = currentColor.toLowerCase() === hex.toLowerCase()
-                        return (
-                          <button
-                            key={hex}
-                            type="button"
-                            title={hex}
-                            onClick={() => {
-                              selectColor(hex)
-                              setOpenFlyout(null)
-                            }}
-                            className={`flex h-7 w-7 items-center justify-center rounded-full border border-white/20 transition-transform hover:scale-110 ${
-                              selected
-                                ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
-                                : ''
-                            }`}
-                            style={{ backgroundColor: hex }}
-                          >
-                            {selected && <Check className="h-3.5 w-3.5 text-black/80 drop-shadow-xs" strokeWidth={2.75} />}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
+              {/* Expandable Custom Hex + Wheel Picker when '+' is clicked */}
+              {showCustomColorInput && (
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1.5">
+                  <label
+                    title="Open color wheel"
+                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-black/20"
+                    style={{
+                      backgroundColor: /^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7'
+                    }}
+                  >
+                    <input
+                      type="color"
+                      value={/^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7'}
+                      onChange={(e) => setCustomHex(e.target.value)}
+                      className="sr-only"
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={customHex}
+                    onChange={(e) => setCustomHex(e.target.value)}
+                    placeholder="#c4a7f7"
+                    className="min-w-0 flex-1 bg-transparent px-1 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (/^#[0-9a-fA-F]{6}$/.test(customHex)) {
+                        addColorSwatch(customHex)
+                        setShowCustomColorInput(false)
+                        setOpenFlyout(null)
+                      }
+                    }}
+                    className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)]"
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+
+              {/* Bottom Divider Row: Active Color Circle + Eyedropper */}
+              <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="h-8 w-8 rounded-full border border-[var(--border-strong)] shadow-xs"
+                    style={{ backgroundColor: currentColor }}
+                    title={`Active color: ${currentColor}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleEyeDropper()}
+                    title="Pick color from screen (Eyedropper)"
+                    className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <Pipette className="h-4.5 w-4.5" strokeWidth={2} />
+                  </button>
+                </div>
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] tabular-nums">
+                  {currentColor}
+                </span>
               </div>
             </motion.div>
           )}

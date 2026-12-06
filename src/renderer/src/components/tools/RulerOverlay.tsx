@@ -103,42 +103,54 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onWheel={onWheel}
-      className="pointer-events-auto absolute z-20 flex cursor-grab select-none items-center justify-center rounded-lg border border-[var(--accent)]/60 bg-[var(--bg-glass)] shadow-lg backdrop-blur-md active:cursor-grabbing"
+      className="pointer-events-auto absolute z-20 flex cursor-grab select-none items-center justify-center rounded-xl border-2 border-[var(--accent)] bg-[var(--bg-surface)]/92 shadow-xl active:cursor-grabbing"
     >
-      {/* Top & bottom crisp ruler millimeter/centimeter ticks */}
+      {/* Top & bottom crisp ruler millimeter/centimeter ticks + bold readable numbers */}
       <svg className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="none">
         {Array.from({ length: tickCount + 1 }, (_, i) => {
           const x = i * 8 * zoom
           const major = i % 5 === 0
-          const h = major ? 11 : 6
+          const h = major ? Math.max(14, 15 * zoom) : Math.max(8, 8 * zoom)
+          const cmNum = i / 5
           return (
-            <g key={i} stroke="currentColor" className="text-[var(--text-secondary)]" strokeWidth={major ? 1.2 : 0.7}>
+            <g key={i} stroke="currentColor" className="text-[var(--text-primary)]" strokeWidth={major ? 1.6 : 0.9}>
               <line x1={x} y1={0} x2={x} y2={h} />
               <line x1={x} y1={pxH - h} x2={x} y2={pxH} />
+              {major && i > 0 && i < tickCount && (
+                <text
+                  x={x}
+                  y={h + 13}
+                  textAnchor="middle"
+                  stroke="none"
+                  className="fill-[var(--text-primary)] text-[12px] font-bold tabular-nums"
+                >
+                  {cmNum}
+                </text>
+              )}
             </g>
           )
         })}
       </svg>
 
       {/* Center Angle Readout + Rotate & Close Controls */}
-      <div className="relative z-10 flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)]/90 px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-primary)] shadow-xs tabular-nums">
+      <div className="relative z-10 flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1 text-[13px] font-bold text-[var(--text-primary)] shadow-md tabular-nums">
         <span>{ruler.angleDeg.toFixed(1)}°</span>
         <button
           type="button"
           onPointerDown={onRotatePointerDown}
           title="Drag to rotate (or scroll mousewheel)"
-          className="cursor-ew-resize rounded p-0.5 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+          className="cursor-ew-resize rounded-md p-1 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
         >
-          <RotateCw className="h-3 w-3" />
+          <RotateCw className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={toggleRuler}
           title="Close Ruler"
-          className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
-          <X className="h-3 w-3" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

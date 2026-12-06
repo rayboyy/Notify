@@ -5,11 +5,14 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
+  Copy,
+  CopyPlus,
   GripHorizontal,
   Italic,
   Minimize2,
   Pause,
   Play,
+  Scissors,
   StickyNote,
   Trash2,
   Underline,
@@ -74,6 +77,14 @@ const DEFAULT_FONTS = [
 function buildAssetUrl(relDir: string, notebookId: string, sub: 'assets' | 'audio', fileName: string): string {
   const prefix = relDir ? `${relDir}/` : ''
   return pdfCache.buildVaultUrl(`${prefix}${NOTIFY_INTERNAL_DIR}/items/${notebookId}/${sub}/${fileName}`)
+}
+
+let copiedImageItem: Omit<ImageItem, 'id'> | null = null
+export function getCopiedImage(): Omit<ImageItem, 'id'> | null {
+  return copiedImageItem
+}
+export function setCopiedImage(item: Omit<ImageItem, 'id'> | null): void {
+  copiedImageItem = item
 }
 
 /* ============================================================================
@@ -627,35 +638,44 @@ function StickyNoteNode({
    4. IMAGE / DIAGRAM NODE
    ============================================================================ */
 
+type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
+
 function ImageNode({
   item,
+  pageId,
   relDir,
   notebookId,
   zoom,
   onUpdate,
+  onDuplicate,
+  onTransferToPage,
   onDelete
 }: {
   item: ImageItem
+  pageId: string
   relDir: string
   notebookId: string
   zoom: number
   onUpdate: (patch: Partial<ImageItem>) => void
+  onDuplicate: () => void
+  onTransferToPage: (targetPageId: string, nextX: number, nextY: number) => void
   onDelete: () => void
 }) {
   const [selected, setSelected] = useState(false)
   const dragRef = useRef<{
-    mode: 'move' | 'resize'
+    mode: 'move' | ResizeCorner
     sx: number
     sy: number
     ox: number
     oy: number
     ow: number
     oh: number
+    moved: boolean
   } | null>(null)
 
   const url = buildAssetUrl(relDir, notebookId, 'assets', item.assetFileName)
 
-  const startDrag = (mode: 'move' | 'resize') => (e: React.PointerEvent) => {
+  const startDrag = (mode: 'move' | ResizeCorner) => (e: React.PointerEvent) => {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     setSelected(true)
@@ -666,7 +686,8 @@ function ImageNode({
       ox: item.x,
       oy: item.y,
       ow: item.w,
-      oh: item.h
+      oh: item.h,
+      moved: false
     }
   }
 
@@ -677,28 +698,73 @@ function ImageNode({
         top: item.y * zoom,
         width: item.w * zoom,
         height: item.h * zoom,
-        zIndex: selected ? 35 : item.zIndex
+        zIndex: selected ? 40 : item.zIndex
       }}
       onPointerDown={startDrag('move')}
       onPointerMove={(e) => {
         const d = dragRef.current
         if (!d) return
         e.stopPropagation()
+        const dx = (e.clientX - d.sx) / zoom
+        const dy = (e.clientY - d.sy) / zoom
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true
+
         if (d.mode === 'move') {
           onUpdate({
-            x: Math.round(d.ox + (e.clientX - d.sx) / zoom),
-            y: Math.round(d.oy + (e.clientY - d.sy) / zoom)
+            x: Math.round(d.ox + dx),
+            y: Math.round(d.oy + dy)
           })
-        } else {
-          const ratio = d.ow / Math.max(1, d.oh)
-          const nextW = Math.max(48, Math.round(d.ow + (e.clientX - d.sx) / zoom))
-          onUpdate({ w: nextW, h: Math.max(36, Math.round(nextW / ratio)) })
+          return
+        }
+
+        const ratio = d.ow / Math.max(1, d.oh)
+        const free = e.shiftKey
+        let nextX = d.ox
+        let nextY = d.oy
+        let nextW = d.ow
+        let nextH = d.oh
+
+        if (d.mode === 'se') {
+          nextW = Math.max(48, Math.round(d.ow + dx))
+          nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
+        } else if (d.mode === 'sw') {
+          nextW = Math.max(48, Math.round(d.ow - dx))
+          nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
+          nextX = Math.round(d.ox + (d.ow - nextW))
+        } else if (d.mode === 'ne') {
+          nextW = Math.max(48, Math.round(d.ow + dx))
+          nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
+          nextY = Math.round(d.oy + (d.oh - nextH))
+        } else if (d.mode === 'nw') {
+          nextW = Math.max(48, Math.round(d.ow - dx))
+          nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
+          nextX = Math.round(d.ox + (d.ow - nextW))
+          nextY = Math.round(d.oy + (d.oh - nextH))
+        }
+
+        onUpdate({ x: nextX, y: nextY, w: nextW, h: nextH })
+      }}
+      onPointerUp={(e) => {
+        const d = dragRef.current
+        dragRef.current = null
+        if (!d || d.mode !== 'move' || !d.moved) return
+
+        // Freehand cross-page transfer: check if released over another page!
+        const stack = document.elementsFromPoint(e.clientX, e.clientY)
+        const pageEl = stack.find((el) => el instanceof HTMLElement && el.dataset.pageId) as
+          | HTMLElement
+          | undefined
+        const targetPageId = pageEl?.dataset.pageId
+        if (pageEl && targetPageId && targetPageId !== pageId) {
+          const rect = pageEl.getBoundingClientRect()
+          const dropX = Math.max(8, Math.round((e.clientX - rect.left) / zoom - item.w / 2))
+          const dropY = Math.max(8, Math.round((e.clientY - rect.top) / zoom - item.h / 2))
+          onTransferToPage(targetPageId, dropX, dropY)
         }
       }}
-      onPointerUp={() => (dragRef.current = null)}
       onClick={(e) => {
         e.stopPropagation()
-        setSelected(!selected)
+        setSelected(true)
       }}
       className={`pointer-events-auto absolute cursor-move select-none ${
         selected ? 'ring-2 ring-[var(--accent)]' : 'hover:ring-1 hover:ring-[var(--accent)]/60'
@@ -714,18 +780,75 @@ function ImageNode({
 
       {selected && (
         <>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={onDelete}
-            title="Remove Image"
-            className="notify-glass absolute -top-8 right-0 rounded-lg p-1 text-rose-400 hover:bg-rose-500/20"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {/* Screenshot-Exact Floating Action Pill: Cut | Copy | Duplicate | Delete */}
           <div
-            onPointerDown={startDrag('resize')}
-            className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full border border-[var(--bg-canvas)] bg-[var(--accent)]"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="notify-material absolute -top-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl px-2 py-1.5"
+          >
+            <button
+              type="button"
+              title="Cut Image"
+              onClick={() => {
+                const { id: _id, ...rest } = item
+                setCopiedImage(rest)
+                onDelete()
+                toast.success('Image cut to clipboard (Ctrl+V to paste)')
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Scissors className="h-4 w-4" strokeWidth={1.9} />
+            </button>
+
+            <button
+              type="button"
+              title="Copy Image"
+              onClick={() => {
+                const { id: _id, ...rest } = item
+                setCopiedImage(rest)
+                toast.success('Image copied (Ctrl+V to paste on any page)')
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Copy className="h-4 w-4" strokeWidth={1.9} />
+            </button>
+
+            <button
+              type="button"
+              title="Duplicate Image"
+              onClick={onDuplicate}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <CopyPlus className="h-4 w-4" strokeWidth={1.9} />
+            </button>
+
+            <span className="mx-0.5 h-4 w-px bg-[var(--border-strong)]" />
+
+            <button
+              type="button"
+              title="Delete Image"
+              onClick={onDelete}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/15"
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={1.9} />
+            </button>
+          </div>
+
+          {/* 4-Corner Smooth Resize Handles */}
+          <div
+            onPointerDown={startDrag('nw')}
+            className="absolute -left-1.5 -top-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
+          />
+          <div
+            onPointerDown={startDrag('ne')}
+            className="absolute -right-1.5 -top-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
+          />
+          <div
+            onPointerDown={startDrag('sw')}
+            className="absolute -bottom-1.5 -left-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
+          />
+          <div
+            onPointerDown={startDrag('se')}
+            className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
           />
         </>
       )}
@@ -891,6 +1014,7 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
         <ImageNode
           key={img.id}
           item={img}
+          pageId={pageId}
           relDir={relDir}
           notebookId={notebookId}
           zoom={zoom}
@@ -900,6 +1024,39 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
               images: prev.images.map((x) => (x.id === img.id ? { ...x, ...patch } : x))
             }))
           }
+          onDuplicate={() =>
+            mutatePage(pageId, (prev) => ({
+              ...prev,
+              images: [
+                ...prev.images,
+                {
+                  ...img,
+                  id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                  x: img.x + 24,
+                  y: img.y + 24
+                }
+              ]
+            }))
+          }
+          onTransferToPage={(targetPageId, nextX, nextY) => {
+            mutatePage(pageId, (prev) => ({
+              ...prev,
+              images: prev.images.filter((x) => x.id !== img.id)
+            }))
+            mutatePage(targetPageId, (prev) => ({
+              ...prev,
+              images: [
+                ...prev.images,
+                {
+                  ...img,
+                  id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                  x: nextX,
+                  y: nextY
+                }
+              ]
+            }))
+            toast.success('Moved image to target page')
+          }}
           onDelete={() =>
             mutatePage(pageId, (prev) => ({
               ...prev,

@@ -211,7 +211,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ zoomMode })
   },
 
-  setLayoutMode: (layoutMode) => set({ layoutMode }),
+  setLayoutMode: (layoutMode) =>
+    set((s) => ({
+      layoutMode,
+      zoomMode: layoutMode === 'spread' ? 'fit-page' : s.zoomMode
+    })),
   setPdfFilter: (pdfFilter) => set({ pdfFilter }),
   toggleZoomLock: () =>
     set((s) => {
