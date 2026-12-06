@@ -1,0 +1,32 @@
+appId: com.notify.desktop
+productName: Notify
+copyright: Copyright © 2026 Notify
+directories:
+  buildResources: resources
+  output: dist
+files:
+  - 'out/**/*'
+  - '!node_modules/.cache'
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+fileAssociations:
+  - ext: notifybook
+    name: Notify Notebook
+    description: Notify Local Notebook
+    icon: resources/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Notify
+  artifactName: Notify-Setup-${version}.${ext}
+portable:
+  artifactName: Notify-${version}-Portable.${ext}

@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { join } from 'path'
 import { THEME_BACKGROUNDS, type AppSettings, type ThemeId } from '@shared/settingsSchema'
 import type { WindowState } from '@shared/types'
@@ -76,12 +76,17 @@ export function createMainWindow(settings: AppSettings): BrowserWindow {
   const safeBounds = getSafeBounds(settings.windowBounds)
   const bg = THEME_BACKGROUNDS[settings.theme]
 
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'icon.ico')
+    : join(__dirname, '../../resources/icon.ico')
+
   const win = new BrowserWindow({
     ...safeBounds,
     minWidth: 900,
     minHeight: 620,
     frame: false,
     show: false,
+    icon: iconPath,
     backgroundColor: bg,
     backgroundMaterial: process.platform === 'win32' && settings.useMicaBackdrop ? 'mica' : 'none',
     autoHideMenuBar: true,
