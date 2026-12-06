@@ -1,11 +1,4 @@
-export interface NotifyAPI {
-  platform: NodeJS.Platform
-  versions: {
-    electron: string
-    chrome: string
-    node: string
-  }
-}
+import type { NotifyAPI } from '@shared/types'
 
 declare global {
   interface Window {
