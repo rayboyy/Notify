@@ -107,6 +107,7 @@ export interface NotifyAPI {
     getDefaultPath: () => Promise<string>
     pickFolder: () => Promise<string | null>
     pickPdfFiles: () => Promise<string[]>
+    getPathForFile: (file: File) => string
     initVault: (folderPath: string) => Promise<VaultInitResult>
     revealInExplorer: (targetPath: string) => Promise<boolean>
     getStats: () => Promise<VaultStats>

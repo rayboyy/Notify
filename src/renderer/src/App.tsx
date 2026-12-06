@@ -5,7 +5,7 @@ import { THEME_META } from '@shared/settingsSchema'
 import { useSettingsStore } from './stores/settingsStore'
 import { Titlebar } from './components/chrome/Titlebar'
 import { OnboardingModal } from './components/chrome/OnboardingModal'
-import { ShellHome } from './components/chrome/ShellHome'
+import { LibraryWorkspace } from './components/library/LibraryWorkspace'
 
 export default function App() {
   const { settings, loaded, load } = useSettingsStore()
@@ -38,7 +38,7 @@ export default function App() {
             {!loaded ? null : showOnboarding ? (
               <OnboardingModal key="onboarding" />
             ) : (
-              <ShellHome key="shell-home" />
+              <LibraryWorkspace key="library-workspace" />
             )}
           </AnimatePresence>
         </div>

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { AppSettingsPatch } from '@shared/settingsSchema'
 import type {
   CreateNotebookPayload,
@@ -40,6 +40,7 @@ const notifyAPI: NotifyAPI = {
     getDefaultPath: () => ipcRenderer.invoke('vault:get-default-path'),
     pickFolder: () => ipcRenderer.invoke('vault:pick-folder'),
     pickPdfFiles: () => ipcRenderer.invoke('vault:pick-pdf-files'),
+    getPathForFile: (file: File) => webUtils.getPathForFile(file),
     initVault: (folderPath: string) => ipcRenderer.invoke('vault:init', folderPath),
     revealInExplorer: (targetPath: string) => ipcRenderer.invoke('vault:reveal-in-explorer', targetPath),
     getStats: () => ipcRenderer.invoke('vault:get-stats'),
