@@ -78,6 +78,7 @@ export function InkLayer({
 
   const activePointerIdRef = useRef<number | null>(null)
   const isErasingRef = useRef(false)
+  const isBarrelLassoRef = useRef(false)
   const eraseStrokesRef = useRef<Stroke[] | null>(null)
   const eraseShapesRef = useRef<Shape[] | null>(null)
   const eraseDidMutateRef = useRef(false)
@@ -228,11 +229,13 @@ export function InkLayer({
     }
     const live = liveCanvasRef.current
     if (!live) return
-    const ctx = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d')
+    const ctx = live.getContext('2d', { alpha: true })
     if (!ctx) return
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
   }
+
+  const predictedPointRef = useRef<InkPoint | null>(null)
 
   const scheduleLiveStrokeDraw = () => {
     if (liveRafRef.current !== null) return
@@ -241,13 +244,19 @@ export function InkLayer({
       const stroke = activeStrokeRef.current
       const live = liveCanvasRef.current
       if (!stroke || !live) return
-      const ctx = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d')
+      const ctx = live.getContext('2d', { alpha: true })
       if (!ctx) return
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, live.width, live.height)
       ctx.scale(renderZoom * dpr, renderZoom * dpr)
-      drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
+      // Include 1-frame Windows Ink hardware predicted point for WinUI3-grade zero-lag tip feel
+      const pred = predictedPointRef.current
+      const renderStroke =
+        pred && stroke.points.length >= 2
+          ? { ...stroke, points: [...stroke.points, pred] }
+          : stroke
+      drawStrokeOnContext(ctx, renderStroke, { isLive: true, isDarkPaper })
       ctx.restore()
     })
   }
@@ -304,8 +313,18 @@ export function InkLayer({
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * widthPt
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * heightPt
     const toolState = useToolStore.getState()
-    const pressure =
-      toolState.penPressure && e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5
+
+    // Full Windows Microsoft Pen Protocol (MPP) pressure + tiltX / tiltY integration
+    let pressure = 0.5
+    if (toolState.penPressure && e.pointerType === 'pen' && e.pressure > 0) {
+      const tiltMag = Math.min(1, Math.hypot(e.tiltX || 0, e.tiltY || 0) / 65)
+      if (toolState.penStyle === 'pencil' || toolState.penStyle === 'calligraphy') {
+        // Tilting a Surface/Wacom pen naturally broadens pencil shading & calligraphy stroke
+        pressure = Math.min(1, e.pressure * (1 + tiltMag * 0.45))
+      } else {
+        pressure = e.pressure
+      }
+    }
     let pt: InkPoint = [x, y, pressure]
 
     if (allowToolSnap) {
@@ -426,8 +445,15 @@ export function InkLayer({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
     if (toolState.activeTool === 'pan' || toolState.activeTool === 'laser' || toolState.activeTool === 'text') return
-    if (e.button !== 0 && e.button !== 5) return
+
+    // Palm Rejection: ignore touch events completely so touch routes to pan/zoom
     if (toolState.stylusOnly && e.pointerType === 'touch') return
+
+    // Stylus Back-End Eraser (button === 5 or buttons & 32) & Side Barrel Button (button === 2 on pen -> temp Lasso)
+    const isTailEraser = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0)
+    const isBarrelLasso = e.pointerType === 'pen' && (e.button === 2 || (e.buttons & 2) !== 0)
+
+    if (e.button !== 0 && !isTailEraser && !isBarrelLasso) return
 
     if (toolState.openFlyout) toolState.setOpenFlyout(null)
     window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
@@ -435,8 +461,7 @@ export function InkLayer({
     cachedRectRef.current = e.currentTarget.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     activePointerIdRef.current = e.pointerId
-
-    const isTailEraser = e.pointerType === 'pen' && (e.buttons === 32 || e.button === 5)
+    predictedPointRef.current = null
 
     if (toolState.activeTool === 'eraser' || isTailEraser) {
       const pt = getCanonicalPoint(e, false)
@@ -448,7 +473,8 @@ export function InkLayer({
       return
     }
 
-    if (toolState.activeTool === 'lasso') {
+    if (toolState.activeTool === 'lasso' || isBarrelLasso) {
+      isBarrelLassoRef.current = isBarrelLasso
       setSelection(null)
       const pt = getCanonicalPoint(e, false)
       lassoPointsRef.current = [[pt[0], pt[1]]]
@@ -541,7 +567,7 @@ export function InkLayer({
       return
     }
 
-    if (toolState.activeTool === 'lasso') {
+    if (toolState.activeTool === 'lasso' || isBarrelLassoRef.current) {
       const pt = getCanonicalPoint(e, false)
       lassoPointsRef.current.push([pt[0], pt[1]])
       drawLiveLasso(lassoPointsRef.current, toolState.lassoMode)
@@ -611,6 +637,15 @@ export function InkLayer({
       }
       scheduleHoldToShape(pt[0], pt[1])
     }
+
+    // Hardware 1-frame pointer prediction (zero-lag tip without desynchronized black-screen!)
+    const predicted = e.nativeEvent.getPredictedEvents?.()
+    if (predicted && predicted.length > 0 && !toolState.ruler.visible && !toolState.protractor.visible) {
+      predictedPointRef.current = getCanonicalPoint(predicted[0], false)
+    } else {
+      predictedPointRef.current = null
+    }
+
     scheduleLiveStrokeDraw()
   }
 
@@ -620,8 +655,11 @@ export function InkLayer({
     activePointerIdRef.current = null
     cachedRectRef.current = null
     lastHoldOriginRef.current = null
+    predictedPointRef.current = null
 
     const toolState = useToolStore.getState()
+    const wasBarrelLasso = isBarrelLassoRef.current
+    isBarrelLassoRef.current = false
 
     if (isErasingRef.current) {
       isErasingRef.current = false
@@ -634,7 +672,7 @@ export function InkLayer({
       return
     }
 
-    if (toolState.activeTool === 'lasso') {
+    if (toolState.activeTool === 'lasso' || wasBarrelLasso) {
       const rawPts = lassoPointsRef.current
       lassoPointsRef.current = []
       clearLiveCanvas()
@@ -696,6 +734,9 @@ export function InkLayer({
       }
 
       if (hitStrokeIds.length > 0 || hitShapeIds.length > 0) {
+        if (wasBarrelLasso) {
+          toolState.setActiveToolSilent('lasso')
+        }
         setSelection({
           strokeIds: hitStrokeIds,
           shapeIds: hitShapeIds,
@@ -911,6 +952,7 @@ export function InkLayer({
       <canvas
         ref={liveCanvasRef}
         data-layer="live-ink"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishInteraction}
