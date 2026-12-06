@@ -5,7 +5,6 @@ import { Bookmark, FileText, FileUp, Layers, ListTree, X } from 'lucide-react'
 import { useEditorStore, type SideDrawerTab } from '@renderer/stores/editorStore'
 import type { PdfOutlineItem } from '@renderer/lib/pdfCache'
 import { TEMPLATE_LABELS } from '@renderer/lib/templates'
-import { EASE_OUT_EXPO } from '@renderer/lib/motion'
 
 const FLAG_HEX = {
   red: '#f43f5e',
@@ -86,9 +85,10 @@ export function SideDrawer({ onOpenImportPages }: { onOpenImportPages?: () => vo
       initial={{ width: 0, opacity: 0 }}
       animate={{ width: 264, opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
-      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+      className="h-full shrink-0 overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
+      <div className="flex h-full w-[264px] flex-col">
       {/* Tabs Header */}
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-2">
         <div className="flex items-center gap-1">
@@ -233,6 +233,7 @@ export function SideDrawer({ onOpenImportPages }: { onOpenImportPages?: () => vo
             )}
           </>
         )}
+      </div>
       </div>
     </motion.aside>
   )

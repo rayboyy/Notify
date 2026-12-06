@@ -20,8 +20,8 @@ export function computePointsBBox(
 
 export function quantizePoints(points: InkPoint[]): InkPoint[] {
   return points.map(([x, y, p]) => [
-    Math.round(x * 10) / 10,
-    Math.round(y * 10) / 10,
+    Math.round(x * 100) / 100,
+    Math.round(y * 100) / 100,
     Math.round(p * 100) / 100
   ])
 }
@@ -49,7 +49,7 @@ export function doesCircleHitStroke(
   stroke: Stroke
 ): boolean {
   const [minX, minY, maxX, maxY] = stroke.bbox
-  const hitR = radius + stroke.size * 0.5
+  const hitR = radius + stroke.size * 0.25
   if (cx + hitR < minX || cx - hitR > maxX || cy + hitR < minY || cy - hitR > maxY) {
     return false
   }
@@ -66,8 +66,50 @@ export function doesCircleHitStroke(
 }
 
 /**
- * True vector partial split eraser: removes stroke points within (cx, cy, radius)
- * and splits any remaining runs into clean independent vector strokes.
+ * Exact quadratic intersection of line segment P0->P1 with circle (cx, cy, r).
+ * Returns parameter intervals [tEnter, tExit] in [0, 1] that lie INSIDE the circle,
+ * or null if the segment stays completely outside the circle.
+ */
+function segmentCircleInsideInterval(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  cx: number,
+  cy: number,
+  r: number
+): [number, number] | null {
+  const dx = x1 - x0
+  const dy = y1 - y0
+  const fx = x0 - cx
+  const fy = y0 - cy
+  const a = dx * dx + dy * dy
+  if (a < 1e-8) {
+    return fx * fx + fy * fy <= r * r ? [0, 1] : null
+  }
+  const b = 2 * (fx * dx + fy * dy)
+  const c = fx * fx + fy * fy - r * r
+  const disc = b * b - 4 * a * c
+  if (disc <= 0) return null
+  const sqrtD = Math.sqrt(disc)
+  const t1 = (-b - sqrtD) / (2 * a)
+  const t2 = (-b + sqrtD) / (2 * a)
+  if (t2 <= 0 || t1 >= 1) return null
+  return [Math.max(0, t1), Math.min(1, t2)]
+}
+
+function lerpPoint(a: InkPoint, b: InkPoint, t: number): InkPoint {
+  return [
+    Math.round((a[0] + (b[0] - a[0]) * t) * 100) / 100,
+    Math.round((a[1] + (b[1] - a[1]) * t) * 100) / 100,
+    Math.round((a[2] + (b[2] - a[2]) * t) * 100) / 100
+  ]
+}
+
+/**
+ * Precision vector partial split eraser (Notetaker / GoodNotes grade):
+ * Computes exact geometric circle-segment cut intersections at the exact visual eraser rim,
+ * so ink NEVER gets erased before touching, NEVER shakes, and NEVER shrinks from both sides.
  */
 export function splitStrokeByEraser(
   stroke: Stroke,
@@ -75,34 +117,94 @@ export function splitStrokeByEraser(
   cy: number,
   radius: number
 ): { hit: boolean; replacement: Stroke[] } {
-  if (!doesCircleHitStroke(cx, cy, radius, stroke)) {
+  const [minX, minY, maxX, maxY] = stroke.bbox
+  const hitR = Math.max(1, radius)
+  if (cx + hitR < minX || cx - hitR > maxX || cy + hitR < minY || cy - hitR > maxY) {
     return { hit: false, replacement: [stroke] }
   }
 
-  const hitR = radius + stroke.size * 0.45
+  const pts = stroke.points
+  if (pts.length === 0) return { hit: false, replacement: [] }
+
+  // Single-dot stroke
+  if (pts.length === 1) {
+    if (Math.hypot(pts[0][0] - cx, pts[0][1] - cy) <= hitR + stroke.size * 0.25) {
+      return { hit: true, replacement: [] }
+    }
+    return { hit: false, replacement: [stroke] }
+  }
+
   const segments: InkPoint[][] = []
   let current: InkPoint[] = []
+  let didCut = false
 
-  for (const pt of stroke.points) {
-    const inside = Math.hypot(pt[0] - cx, pt[1] - cy) <= hitR
-    if (inside) {
-      if (current.length >= 2) {
-        segments.push(current)
-      }
-      current = []
-    } else {
-      current.push(pt)
+  const pushUnique = (arr: InkPoint[], pt: InkPoint) => {
+    const last = arr[arr.length - 1]
+    if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) > 0.05) {
+      arr.push(pt)
     }
   }
-  if (current.length >= 2) {
-    segments.push(current)
+
+  const flushCurrent = () => {
+    if (current.length >= 2) {
+      // Drop microscopic sub-pixel dust fragments (< 0.6pt total length)
+      let len = 0
+      for (let k = 0; k < current.length - 1; k++) {
+        len += Math.hypot(current[k + 1][0] - current[k][0], current[k + 1][1] - current[k][1])
+        if (len >= 0.6) break
+      }
+      if (len >= 0.6) {
+        segments.push(current)
+      }
+    }
+    current = []
   }
 
-  const replacement: Stroke[] = segments.map((pts, idx) => ({
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i]
+    const p1 = pts[i + 1]
+    const inside = segmentCircleInsideInterval(p0[0], p0[1], p1[0], p1[1], cx, cy, hitR)
+
+    if (!inside) {
+      // Entire segment lies cleanly outside eraser rim
+      pushUnique(current, p0)
+      pushUnique(current, p1)
+      continue
+    }
+
+    didCut = true
+    const [tEnter, tExit] = inside
+
+    // Outside prefix [0, tEnter]
+    if (tEnter > 0.001) {
+      pushUnique(current, p0)
+      pushUnique(current, lerpPoint(p0, p1, tEnter))
+    }
+
+    // Erased middle [tEnter, tExit] -> end current stroke cleanly at exact rim
+    flushCurrent()
+
+    // Outside suffix [tExit, 1] -> start new stroke cleanly at exact exit rim
+    if (tExit < 0.999) {
+      pushUnique(current, lerpPoint(p0, p1, tExit))
+      pushUnique(current, p1)
+    }
+  }
+  flushCurrent()
+
+  if (!didCut) {
+    return { hit: false, replacement: [stroke] }
+  }
+
+  // Lock thinning to steady state for split fragments of velocity-simulated strokes so
+  // the surviving ink on the other side NEVER shakes or swells when its neighbor is cut!
+  const hasRealPressure = pts.some((p) => p[2] > 0 && p[2] !== 0.5)
+  const replacement: Stroke[] = segments.map((segPts, idx) => ({
     ...stroke,
     id: `${stroke.id}_s${idx}_${Math.random().toString(36).slice(2, 6)}`,
-    points: pts,
-    bbox: computePointsBBox(pts, stroke.size)
+    thinning: hasRealPressure ? stroke.thinning : 0,
+    points: segPts,
+    bbox: computePointsBBox(segPts, stroke.size)
   }))
 
   return { hit: true, replacement }
@@ -139,7 +241,6 @@ export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | 
       if (d > maxDev) maxDev = d
     }
     if (maxDev < Math.max(10, chord * 0.11)) {
-      // Snap nearly horizontal/vertical lines cleanly
       let ex = last[0]
       let ey = last[1]
       const angle = Math.abs((Math.atan2(ey - first[1], ex - first[0]) * 180) / Math.PI)
@@ -182,7 +283,6 @@ export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | 
     const avgRectErr = rectErrSum / points.length
 
     if (avgEllipseErr < 0.22 && avgEllipseErr <= avgRectErr * 1.15) {
-      // Snap near-circles to perfect circle
       const aspect = rx / ry
       const finalRx = aspect > 0.85 && aspect < 1.18 ? (rx + ry) / 2 : rx
       const finalRy = aspect > 0.85 && aspect < 1.18 ? (rx + ry) / 2 : ry

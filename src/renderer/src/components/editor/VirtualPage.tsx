@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Camera, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
@@ -75,8 +75,16 @@ export function VirtualPage({
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pageContainerRef = useRef<HTMLDivElement | null>(null)
+  const [renderZoom, setRenderZoom] = useState(zoom)
   const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
   const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
+
+  // Keep existing crisp bitmap scaled smoothly via CSS during rapid zoom;
+  // re-rasterize PDF/template/image only after zoom settles (120ms) -> ZERO shift or flash!
+  useEffect(() => {
+    const t = window.setTimeout(() => setRenderZoom(zoom), 120)
+    return () => window.clearTimeout(t)
+  }, [zoom])
 
   const handleCopyPageAsImage = async () => {
     try {
@@ -117,23 +125,25 @@ export function VirtualPage({
     if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
       const taskKey = `slot_${page.id}`
       let cancelled = false
-      const timer = window.setTimeout(() => {
-        if (cancelled) return
-        void pdfCache
-          .renderPageToCanvas(
-            pdfRelPath,
-            page.pdfPageIndex!,
-            zoom * boostFactor,
-            page.rotation,
-            canvas,
-            taskKey
-          )
-          .catch(() => {})
-      }, 45)
+      void pdfCache
+        .renderPageToCanvas(
+          pdfRelPath,
+          page.pdfPageIndex,
+          renderZoom * boostFactor,
+          page.rotation,
+          canvas,
+          taskKey
+        )
+        .then(() => {
+          if (!cancelled && canvas) {
+            canvas.style.width = '100%'
+            canvas.style.height = '100%'
+          }
+        })
+        .catch(() => {})
 
       return () => {
         cancelled = true
-        window.clearTimeout(timer)
         pdfCache.cancelTask(taskKey)
       }
     }
@@ -148,12 +158,12 @@ export function VirtualPage({
       img.onload = () => {
         if (cancelled) return
         const dpr = Math.min(window.devicePixelRatio || 1, 2)
-        const targetW = Math.max(1, Math.round(eff.width * zoom))
-        const targetH = Math.max(1, Math.round(eff.height * zoom))
+        const targetW = Math.max(1, Math.round(eff.width * renderZoom))
+        const targetH = Math.max(1, Math.round(eff.height * renderZoom))
         canvas.width = Math.round(targetW * dpr)
         canvas.height = Math.round(targetH * dpr)
-        canvas.style.width = `${targetW}px`
-        canvas.style.height = `${targetH}px`
+        canvas.style.width = '100%'
+        canvas.style.height = '100%'
         const ctx = canvas.getContext('2d')
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -184,18 +194,22 @@ export function VirtualPage({
       canvas,
       eff.width,
       eff.height,
-      zoom,
+      renderZoom,
       page.template ?? 'ruled-college',
       page.paperColor || '#1b1b22',
       page.lineColor,
       page.lineSpacing
     )
+    canvas.style.width = '100%'
+    canvas.style.height = '100%'
     return undefined
   }, [
+    activeEntry,
     boostFactor,
     eff.height,
     eff.width,
     page.id,
+    page.imageAsset,
     page.kind,
     page.lineColor,
     page.lineSpacing,
@@ -204,7 +218,7 @@ export function VirtualPage({
     page.rotation,
     page.template,
     pdfRelPath,
-    zoom
+    renderZoom
   ])
 
   return (
@@ -292,16 +306,15 @@ export function VirtualPage({
         </div>
       </div>
 
-      {/* Page Surface Container (Layer 0 + Ink/Shapes + Precision Tools) */}
+      {/* Page Surface Container — exact lockstep scaling with zero jitter */}
       <div
         ref={pageContainerRef}
         data-page-id={page.id}
         data-page-index={pageIndex}
-        className="relative overflow-hidden rounded-[6px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] ring-1 ring-white/10"
+        className="relative overflow-hidden rounded-[6px] shadow-[0_10px_28px_-8px_rgba(0,0,0,0.38)] ring-1 ring-[var(--border-subtle)]"
         style={{
           width: displayW,
           height: displayH,
-          transition: 'width 150ms cubic-bezier(0.22, 1, 0.36, 1), height 150ms cubic-bezier(0.22, 1, 0.36, 1)',
           backgroundColor: page.kind === 'pdf' || page.kind === 'image' ? '#ffffff' : page.paperColor || '#1b1b22'
         }}
       >

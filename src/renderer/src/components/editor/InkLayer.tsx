@@ -8,7 +8,7 @@ import {
   recognizeHeldShape,
   splitStrokeByEraser
 } from '@shared/geometry'
-import { drawStrokeOnContext, PEN_PROFILES } from '@renderer/lib/inkEngine'
+import { drawStrokeOnContext, invalidateStrokePath, PEN_PROFILES } from '@renderer/lib/inkEngine'
 import {
   doesCircleHitShape,
   drawShapeOnContext,
@@ -84,8 +84,26 @@ export function InkLayer({
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastHoldOriginRef = useRef<[number, number] | null>(null)
 
-  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
   const [selection, setSelection] = useState<LassoSelection | null>(null)
+  const [renderZoom, setRenderZoom] = useState(zoom)
+  const draggingSelectionRef = useRef(false)
+  const eraserCursorRef = useRef<HTMLDivElement | null>(null)
+  const cachedRectRef = useRef<DOMRect | null>(null)
+  const liveRafRef = useRef<number | null>(null)
+  const eraseRafRef = useRef<number | null>(null)
+
+  // Debounce heavy canvas backing-buffer resize during zoom gestures so ink NEVER flashes or shifts!
+  useEffect(() => {
+    const t = window.setTimeout(() => setRenderZoom(zoom), 110)
+    return () => window.clearTimeout(t)
+  }, [zoom])
+
+  useEffect(() => {
+    return () => {
+      if (liveRafRef.current !== null) cancelAnimationFrame(liveRafRef.current)
+      if (eraseRafRef.current !== null) cancelAnimationFrame(eraseRafRef.current)
+    }
+  }, [])
 
   // Clear selection when switching away from lasso
   useEffect(() => {
@@ -153,9 +171,9 @@ export function InkLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, pageData, pageId, pageIndex])
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
-  const cssW = Math.max(1, Math.round(widthPt * zoom))
-  const cssH = Math.max(1, Math.round(heightPt * zoom))
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const cssW = Math.max(1, Math.round(widthPt * renderZoom))
+  const cssH = Math.max(1, Math.round(heightPt * renderZoom))
   const backingW = Math.max(1, Math.round(cssW * dpr))
   const backingH = Math.max(1, Math.round(cssH * dpr))
 
@@ -172,14 +190,20 @@ export function InkLayer({
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, backingW, backingH)
-    ctx.scale(zoom * dpr, zoom * dpr)
+    ctx.scale(renderZoom * dpr, renderZoom * dpr)
+
+    const hideSel = draggingSelectionRef.current && selection
+    const hiddenStrokeSet = hideSel ? new Set(selection.strokeIds) : null
+    const hiddenShapeSet = hideSel ? new Set(selection.shapeIds) : null
 
     const strokes = overrideStrokes ?? pageData?.strokes ?? []
     const shapes = overrideShapes ?? pageData?.shapes ?? []
     for (const stroke of strokes) {
+      if (hiddenStrokeSet?.has(stroke.id)) continue
       drawStrokeOnContext(ctx, stroke, { isLive: false, isDarkPaper })
     }
     for (const shape of shapes) {
+      if (hiddenShapeSet?.has(shape.id)) continue
       drawShapeOnContext(ctx, shape)
     }
     ctx.restore()
@@ -188,7 +212,7 @@ export function InkLayer({
   useEffect(() => {
     redrawCommitted()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageData?.strokes, pageData?.shapes, backingW, backingH, zoom, dpr, isDarkPaper])
+  }, [pageData?.strokes, pageData?.shapes, backingW, backingH, renderZoom, dpr, isDarkPaper])
 
   useEffect(() => {
     const live = liveCanvasRef.current
@@ -198,25 +222,39 @@ export function InkLayer({
   }, [backingW, backingH])
 
   const clearLiveCanvas = () => {
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current)
+      liveRafRef.current = null
+    }
     const live = liveCanvasRef.current
     if (!live) return
-    const ctx = live.getContext('2d')
+    const ctx = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d')
     if (!ctx) return
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
   }
 
+  const scheduleLiveStrokeDraw = () => {
+    if (liveRafRef.current !== null) return
+    liveRafRef.current = requestAnimationFrame(() => {
+      liveRafRef.current = null
+      const stroke = activeStrokeRef.current
+      const live = liveCanvasRef.current
+      if (!stroke || !live) return
+      const ctx = live.getContext('2d', { desynchronized: true }) ?? live.getContext('2d')
+      if (!ctx) return
+      ctx.save()
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, live.width, live.height)
+      ctx.scale(renderZoom * dpr, renderZoom * dpr)
+      drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
+      ctx.restore()
+    })
+  }
+
   const drawLiveStroke = (stroke: Stroke) => {
-    const live = liveCanvasRef.current
-    if (!live) return
-    const ctx = live.getContext('2d')
-    if (!ctx) return
-    ctx.save()
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, live.width, live.height)
-    ctx.scale(zoom * dpr, zoom * dpr)
-    drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
-    ctx.restore()
+    activeStrokeRef.current = stroke
+    scheduleLiveStrokeDraw()
   }
 
   const drawLiveShape = (shape: Shape) => {
@@ -227,7 +265,7 @@ export function InkLayer({
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    ctx.scale(zoom * dpr, zoom * dpr)
+    ctx.scale(renderZoom * dpr, renderZoom * dpr)
     drawShapeOnContext(ctx, shape)
     ctx.restore()
   }
@@ -240,11 +278,11 @@ export function InkLayer({
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    ctx.scale(zoom * dpr, zoom * dpr)
-    ctx.strokeStyle = '#c4a7f7'
-    ctx.fillStyle = 'rgba(196, 167, 247, 0.14)'
-    ctx.lineWidth = 1.5 / zoom
-    ctx.setLineDash([5 / zoom, 4 / zoom])
+    ctx.scale(renderZoom * dpr, renderZoom * dpr)
+    ctx.strokeStyle = '#7c3aed'
+    ctx.fillStyle = 'rgba(124, 58, 237, 0.12)'
+    ctx.lineWidth = 1.5 / renderZoom
+    ctx.setLineDash([5 / renderZoom, 4 / renderZoom])
     ctx.beginPath()
     if (mode === 'rect') {
       const [x1, y1] = pts[0]
@@ -261,10 +299,10 @@ export function InkLayer({
   }
 
   const getCanonicalPoint = (e: PointerEvent | React.PointerEvent, allowToolSnap = false): InkPoint => {
-    const live = liveCanvasRef.current!
-    const rect = live.getBoundingClientRect()
-    const x = (e.clientX - rect.left) / zoom
-    const y = (e.clientY - rect.top) / zoom
+    const rect = cachedRectRef.current ?? liveCanvasRef.current!.getBoundingClientRect()
+    // Map pointer position accurately using live rect dimensions -> canonical pts (exact even mid-zoom!)
+    const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * widthPt
+    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * heightPt
     const toolState = useToolStore.getState()
     const pressure =
       toolState.penPressure && e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5
@@ -345,7 +383,14 @@ export function InkLayer({
       eraseStrokesRef.current = nextStrokes
       eraseShapesRef.current = nextShapes
       eraseDidMutateRef.current = true
-      redrawCommitted(nextStrokes, nextShapes)
+      if (eraseRafRef.current === null) {
+        eraseRafRef.current = requestAnimationFrame(() => {
+          eraseRafRef.current = null
+          if (eraseStrokesRef.current && eraseShapesRef.current) {
+            redrawCommitted(eraseStrokesRef.current, eraseShapesRef.current)
+          }
+        })
+      }
     }
   }
 
@@ -385,7 +430,9 @@ export function InkLayer({
     if (toolState.stylusOnly && e.pointerType === 'touch') return
 
     if (toolState.openFlyout) toolState.setOpenFlyout(null)
+    window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
 
+    cachedRectRef.current = e.currentTarget.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     activePointerIdRef.current = e.pointerId
 
@@ -475,9 +522,12 @@ export function InkLayer({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
-    if (toolState.activeTool === 'eraser') {
-      const rect = e.currentTarget.getBoundingClientRect()
-      setEraserCursor({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+    if (toolState.activeTool === 'eraser' && eraserCursorRef.current) {
+      const rect = cachedRectRef.current ?? e.currentTarget.getBoundingClientRect()
+      const ex = e.clientX - rect.left
+      const ey = e.clientY - rect.top
+      eraserCursorRef.current.style.opacity = '1'
+      eraserCursorRef.current.style.transform = `translate3d(${ex}px, ${ey}px, 0) translate(-50%, -50%)`
     }
 
     if (activePointerIdRef.current !== e.pointerId) return
@@ -556,18 +606,19 @@ export function InkLayer({
     for (const ce of coalesced) {
       const pt = getCanonicalPoint(ce, true)
       const prev = stroke.points[stroke.points.length - 1]
-      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.75) {
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.45) {
         stroke.points.push(pt)
       }
       scheduleHoldToShape(pt[0], pt[1])
     }
-    drawLiveStroke(stroke)
+    scheduleLiveStrokeDraw()
   }
 
   const finishInteraction = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (activePointerIdRef.current !== e.pointerId) return
     clearHoldTimer()
     activePointerIdRef.current = null
+    cachedRectRef.current = null
     lastHoldOriginRef.current = null
 
     const toolState = useToolStore.getState()
@@ -683,9 +734,10 @@ export function InkLayer({
     if (!selection || !pageData) return
     const nextStrokes = pageData.strokes.map((st) => {
       if (!selection.strokeIds.includes(st.id)) return st
+      invalidateStrokePath(st.id)
       const pts: InkPoint[] = st.points.map(([x, y, p]) => [
-        Math.round((x + dx) * 10) / 10,
-        Math.round((y + dy) * 10) / 10,
+        Math.round((x + dx) * 100) / 100,
+        Math.round((y + dy) * 100) / 100,
         p
       ])
       return { ...st, points: pts, bbox: computePointsBBox(pts, st.size) }
@@ -855,7 +907,7 @@ export function InkLayer({
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
 
-      {/* Layer 3: Active Live Stroke / Shape / Lasso Canvas */}
+      {/* Layer 3: Active Live Stroke / Shape / Lasso Canvas — native crisp Windows cursor */}
       <canvas
         ref={liveCanvasRef}
         data-layer="live-ink"
@@ -863,27 +915,31 @@ export function InkLayer({
         onPointerMove={handlePointerMove}
         onPointerUp={finishInteraction}
         onPointerCancel={finishInteraction}
-        onPointerLeave={() => setEraserCursor(null)}
+        onPointerLeave={() => {
+          if (eraserCursorRef.current) eraserCursorRef.current.style.opacity = '0'
+        }}
         className={`absolute inset-0 h-full w-full ${
-          activeTool === 'eraser' ? 'cursor-none' : 'cursor-crosshair'
+          activeTool === 'eraser' ? 'cursor-none' : 'cursor-default'
         }`}
       />
 
-      {/* Live Eraser Ring Cursor */}
-      {activeTool === 'eraser' && eraserCursor && (
+      {/* Crisp Dual-Ring Eraser Circle Cursor (zero React re-renders via direct DOM transform!) */}
+      {activeTool === 'eraser' && (
         <div
-          className="pointer-events-none absolute rounded-full border border-[var(--accent)] bg-[var(--accent-soft)]/30"
+          ref={eraserCursorRef}
+          className="pointer-events-none absolute left-0 top-0 rounded-full opacity-0"
           style={{
             width: Math.max(8, eraserSize * zoom),
             height: Math.max(8, eraserSize * zoom),
-            left: eraserCursor.x,
-            top: eraserCursor.y,
-            transform: 'translate(-50%, -50%)'
+            border: '1.75px solid #18181b',
+            boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.92), inset 0 0 0 1px rgba(255,255,255,0.45)',
+            backgroundColor: 'rgba(124, 58, 237, 0.08)',
+            willChange: 'transform'
           }}
         />
       )}
 
-      {/* Active Lasso Selection Box + Per-Type Recolor & Actions */}
+      {/* Active Lasso Selection Box + Live Moving Ink Preview + Per-Type Recolor */}
       {selection && pageData && (
         <LassoOverlay
           selection={selection}
@@ -892,6 +948,10 @@ export function InkLayer({
           zoom={zoom}
           isDarkPaper={isDarkPaper}
           canTransferNext={nextPageRef !== null}
+          onDragStateChange={(isDragging) => {
+            draggingSelectionRef.current = isDragging
+            redrawCommitted()
+          }}
           onMoveCommit={handleMoveSelection}
           onRecolor={handleRecolorSelection}
           onDuplicate={handleDuplicateSelection}

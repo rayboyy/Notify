@@ -1,5 +1,5 @@
 import { getStroke, type StrokeOptions } from 'perfect-freehand'
-import type { Stroke } from '@shared/schemas'
+import type { InkPoint, Stroke } from '@shared/schemas'
 
 export type PenStyleId =
   | 'ballpoint'
@@ -12,116 +12,157 @@ export type PenStyleId =
 export interface PenProfilePreset {
   id: PenStyleId
   label: string
+  description: string
   thinning: number
   smoothing: number
   streamline: number
-  taperStart: number
-  taperEnd: number
   defaultDash: 'solid' | 'dashed' | 'dotted'
+  uniformQuadratic?: boolean
 }
 
 export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
   ballpoint: {
     id: 'ballpoint',
     label: 'Ballpoint',
-    thinning: 0.18,
-    smoothing: 0.55,
-    streamline: 0.5,
-    taperStart: 0,
-    taperEnd: 0,
-    defaultDash: 'solid'
+    description: 'Smooth everyday ink, locked to cursor',
+    thinning: 0,
+    smoothing: 0.45,
+    streamline: 0.14,
+    defaultDash: 'solid',
+    uniformQuadratic: true
   },
   fountain: {
     id: 'fountain',
     label: 'Fountain',
-    thinning: 0.65,
-    smoothing: 0.6,
-    streamline: 0.55,
-    taperStart: 12,
-    taperEnd: 18,
+    description: 'Responsive expressive nib with flow',
+    thinning: 0.42,
+    smoothing: 0.5,
+    streamline: 0.2,
     defaultDash: 'solid'
   },
   brush: {
     id: 'brush',
     label: 'Brush',
-    thinning: 0.78,
-    smoothing: 0.7,
-    streamline: 0.65,
-    taperStart: 22,
-    taperEnd: 28,
+    description: 'Bold dynamic width contrast',
+    thinning: 0.62,
+    smoothing: 0.56,
+    streamline: 0.24,
     defaultDash: 'solid'
   },
   pencil: {
     id: 'pencil',
     label: 'Pencil',
-    thinning: 0.35,
+    description: 'Crisp matte graphite note feel',
+    thinning: 0.16,
     smoothing: 0.35,
-    streamline: 0.35,
-    taperStart: 6,
-    taperEnd: 8,
-    defaultDash: 'solid'
+    streamline: 0.12,
+    defaultDash: 'solid',
+    uniformQuadratic: true
   },
   technical: {
     id: 'technical',
     label: 'Technical',
+    description: 'Precision drafting line, zero taper',
     thinning: 0,
-    smoothing: 0.5,
-    streamline: 0.5,
-    taperStart: 0,
-    taperEnd: 0,
-    defaultDash: 'dashed'
+    smoothing: 0.3,
+    streamline: 0.08,
+    defaultDash: 'solid',
+    uniformQuadratic: true
   },
   calligraphy: {
     id: 'calligraphy',
     label: 'Calligraphy',
-    thinning: -0.45,
-    smoothing: 0.62,
-    streamline: 0.6,
-    taperStart: 10,
-    taperEnd: 14,
+    description: 'Classic chisel reverse contrast',
+    thinning: -0.34,
+    smoothing: 0.48,
+    streamline: 0.18,
     defaultDash: 'solid'
   }
 }
 
 const pathCache = new Map<string, Path2D>()
-const MAX_PATH_CACHE = 4000
+const MAX_PATH_CACHE = 5000
 
-function getSvgPathFromOutline(outline: number[][]): string {
-  if (outline.length === 0) return ''
-  const d: Array<string | number> = ['M', outline[0][0], outline[0][1], 'Q']
-  for (let i = 0; i < outline.length; i++) {
-    const [x0, y0] = outline[i]
-    const [x1, y1] = outline[(i + 1) % outline.length]
-    d.push(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2)
+/**
+ * Builds a silky quadratic-midpoint Canvas Path2D directly from points.
+ * Stops at the EXACT first and last cursor pixel (zero shortening, zero post-lift shift!).
+ */
+function buildQuadraticCenterlinePath(points: InkPoint[]): Path2D {
+  const path = new Path2D()
+  const len = points.length
+  if (len === 0) return path
+  const [x0, y0] = points[0]
+  path.moveTo(x0, y0)
+  if (len === 1) {
+    path.lineTo(x0 + 0.01, y0)
+    return path
   }
-  d.push('Z')
-  return d.join(' ')
+  if (len === 2) {
+    path.lineTo(points[1][0], points[1][1])
+    return path
+  }
+  for (let i = 1; i < len - 1; i++) {
+    const [px, py] = points[i]
+    const [nx, ny] = points[i + 1]
+    path.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5)
+  }
+  const [lx, ly] = points[len - 1]
+  path.lineTo(lx, ly)
+  return path
+}
+
+/**
+ * Direct binary Path2D construction from perfect-freehand outline (zero SVG string allocation!).
+ */
+function buildOutlinePath2D(outline: number[][]): Path2D {
+  const path = new Path2D()
+  const len = outline.length
+  if (len < 2) return path
+  const [fx, fy] = outline[0]
+  path.moveTo(fx, fy)
+  for (let i = 0; i < len; i++) {
+    const [x0, y0] = outline[i]
+    const [x1, y1] = outline[(i + 1) % len]
+    path.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5)
+  }
+  path.closePath()
+  return path
+}
+
+function makeFreehandOptions(stroke: Stroke, hasRealPressure: boolean): StrokeOptions {
+  // IDENTICAL options for BOTH live and committed strokes:
+  // Zero taperStart/taperEnd and last: true guarantee strokes NEVER shrink or change shape on lift!
+  return {
+    size: stroke.size,
+    thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
+    smoothing: stroke.smoothing,
+    streamline: Math.min(0.28, stroke.streamline),
+    simulatePressure: !hasRealPressure,
+    easing: (t) => t,
+    start: { cap: true, taper: 0 },
+    end: { cap: true, taper: 0 },
+    last: true
+  }
+}
+
+function shouldUseDirectQuadratic(stroke: Stroke, hasRealPressure: boolean): boolean {
+  if (stroke.dash !== 'solid') return true
+  if (stroke.tool === 'highlighter') return true
+  if (hasRealPressure && Math.abs(stroke.thinning) > 0.01) return false
+  if (stroke.tool === 'ballpoint' || stroke.tool === 'technical' || stroke.tool === 'pencil') {
+    return true
+  }
+  return Math.abs(stroke.thinning) < 0.01
 }
 
 export function buildStrokePath2D(stroke: Stroke, simulatePressure = true): Path2D {
   const cached = pathCache.get(stroke.id)
   if (cached) return cached
 
-  const preset = stroke.tool === 'highlighter' ? null : PEN_PROFILES[stroke.tool]
-  const options: StrokeOptions = {
-    size: stroke.size,
-    thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
-    smoothing: stroke.smoothing,
-    streamline: stroke.streamline,
-    simulatePressure,
-    start: {
-      cap: true,
-      taper: preset?.taperStart ?? 0
-    },
-    end: {
-      cap: true,
-      taper: preset?.taperEnd ?? 0
-    }
-  }
-
-  const outline = getStroke(stroke.points, options)
-  const svgPath = getSvgPathFromOutline(outline)
-  const path = new Path2D(svgPath)
+  const hasRealPressure = !simulatePressure
+  const path = shouldUseDirectQuadratic(stroke, hasRealPressure)
+    ? buildQuadraticCenterlinePath(stroke.points)
+    : buildOutlinePath2D(getStroke(stroke.points, makeFreehandOptions(stroke, hasRealPressure)))
 
   if (pathCache.size >= MAX_PATH_CACHE) {
     pathCache.clear()
@@ -134,68 +175,70 @@ export function invalidateStrokePath(strokeId: string): void {
   pathCache.delete(strokeId)
 }
 
+export function clearStrokePathCache(): void {
+  pathCache.clear()
+}
+
 /**
  * Renders a single committed or live Stroke onto a 2D canvas context scaled to canonical page pts.
+ * Live and committed output are 100% pixel-identical (zero post-lift snap or shortening).
  */
 export function drawStrokeOnContext(
   ctx: CanvasRenderingContext2D,
   stroke: Stroke,
   options?: { isLive?: boolean; isDarkPaper?: boolean }
 ): void {
-  if (stroke.points.length === 0) return
+  const pts = stroke.points
+  if (pts.length === 0) return
 
   ctx.save()
 
-  // Highlighter blend mode: multiply on light pages keeps dark PDF text razor sharp!
   if (stroke.tool === 'highlighter') {
     ctx.globalCompositeOperation = options?.isDarkPaper ? 'screen' : stroke.blendMode
     ctx.globalAlpha = stroke.opacity
   } else if (stroke.tool === 'pencil') {
     ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = stroke.opacity * 0.78
+    ctx.globalAlpha = stroke.opacity * 0.84
   } else {
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = stroke.opacity
   }
 
-  // Technical dashed/dotted pen or explicit dash style uses crisp Canvas stroked path
-  if (stroke.dash !== 'solid') {
-    ctx.strokeStyle = stroke.color
-    ctx.lineWidth = stroke.size
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.setLineDash(
-      stroke.dash === 'dashed'
-        ? [stroke.size * 3.2, stroke.size * 2.1]
-        : [stroke.size * 0.25, stroke.size * 2.2]
-    )
+  // Crisp single-point dot (i-dots, decimal points, quick taps never disappear)
+  if (pts.length === 1) {
+    const [x, y] = pts[0]
+    ctx.fillStyle = stroke.color
     ctx.beginPath()
-    const [fx, fy] = stroke.points[0]
-    ctx.moveTo(fx, fy)
-    for (let i = 1; i < stroke.points.length; i++) {
-      const [px, py] = stroke.points[i]
-      ctx.lineTo(px, py)
-    }
-    ctx.stroke()
+    ctx.arc(x, y, Math.max(0.6, stroke.size * 0.5), 0, Math.PI * 2)
+    ctx.fill()
     ctx.restore()
     return
   }
 
-  // Freehand variable-width polygon via perfect-freehand
-  const hasRealPressure = stroke.points.some((p) => p[2] > 0 && p[2] !== 0.5)
+  const hasRealPressure = pts.some((p) => p[2] > 0 && p[2] !== 0.5)
+
+  // Ultra-fast silky quadratic-midpoint centerline stroke (zero polygon lag, exact endpoint lock!)
+  if (shouldUseDirectQuadratic(stroke, hasRealPressure)) {
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = stroke.size
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    if (stroke.dash === 'dashed') {
+      ctx.setLineDash([stroke.size * 3.0, stroke.size * 2.0])
+    } else if (stroke.dash === 'dotted') {
+      ctx.setLineDash([0.1, stroke.size * 2.1])
+    }
+    const path = options?.isLive
+      ? buildQuadraticCenterlinePath(pts)
+      : buildStrokePath2D(stroke, !hasRealPressure)
+    ctx.stroke(path)
+    ctx.restore()
+    return
+  }
+
+  // Variable-width expressive ink via perfect-freehand (direct binary Path2D, zero taper shrink!)
   const path = options?.isLive
-    ? new Path2D(
-        getSvgPathFromOutline(
-          getStroke(stroke.points, {
-            size: stroke.size,
-            thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
-            smoothing: stroke.smoothing,
-            streamline: stroke.streamline,
-            simulatePressure: !hasRealPressure,
-            last: false
-          })
-        )
-      )
+    ? buildOutlinePath2D(getStroke(pts, makeFreehandOptions(stroke, hasRealPressure)))
     : buildStrokePath2D(stroke, !hasRealPressure)
 
   ctx.fillStyle = stroke.color

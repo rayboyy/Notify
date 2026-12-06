@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowDownToLine,
   ArrowUpToLine,
-  ChevronDown,
+  Check,
   Compass,
   Eraser,
   Hand,
@@ -26,8 +26,7 @@ import {
   StickyNote,
   Trash2,
   Type,
-  Undo2,
-  X
+  Undo2
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
@@ -39,25 +38,42 @@ import {
 } from '@renderer/stores/toolStore'
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useEditorStore } from '@renderer/stores/editorStore'
-import { SPRING_SNAPPY, TRANSITION_POPOVER } from '@renderer/lib/motion'
 import { getCopiedImage } from '@renderer/components/objects/ObjectsLayer'
 import {
-  HighlighterLivePreview,
-  PenLivePreview,
-  ShapeIconSvg,
-  StudioSlider,
-  StudioToggle
+  CleanSwitch,
+  PenStyleGlyph,
+  PrecisionSlider,
+  ShapeIconSvg
 } from './StudioFlyoutControls'
 
 const SPECTRUM_SWATCHES = [
-  '#1a080d', '#333336', '#6b6b70', '#a3a3a8', '#f5f5f5', '#ffffff',
+  '#111116', '#333338', '#6b6b72', '#a1a1aa', '#e4e4e7', '#ffffff',
   '#fde047', '#f59e0b', '#ef4444', '#f472b6', '#c084fc', '#7e22ce',
   '#84cc16', '#22c55e', '#2d7a64', '#60a5fa', '#6366f1', '#3730a3',
-  '#dc2626', '#2563eb', '#facc15', '#00ff2a', '#ec4899', '#65e812',
-  '#00f5d4', '#a855f7', '#38bdf8', '#0f172a', '#4f46e5', '#fbbf24',
-  '#ff0000', '#ff6b00', '#16e600', '#a21caf', '#be185d', '#9d174d',
-  '#831843', '#6b21a8', '#7c3aed', '#14b8a6'
+  '#dc2626', '#2563eb', '#facc15', '#16a34a', '#ec4899', '#65a30d',
+  '#06b6d4', '#a855f7', '#0284c7', '#0f172a', '#4f46e5', '#d97706',
+  '#b91c1c', '#ea580c', '#15803d', '#a21caf', '#be185d', '#9d174d',
+  '#831843', '#6b21a8', '#7c3aed', '#0d9488'
 ]
+
+const PEN_SIZE_PRESETS = [1.5, 2.5, 4, 6.5, 11]
+const ERASER_SIZE_PRESETS = [10, 18, 28, 40]
+const HL_SIZE_PRESETS = [12, 18, 26, 36]
+const LASER_COLORS = ['#f43f5e', '#ef4444', '#3b82f6', '#10b981', '#a855f7', '#f59e0b']
+
+const POPOVER_ANIM = {
+  duration: 0.14,
+  ease: [0.22, 1, 0.36, 1] as const
+}
+
+function isLightHex(hex: string): boolean {
+  const clean = hex.replace('#', '')
+  if (clean.length !== 6) return false
+  const r = parseInt(clean.slice(0, 2), 16)
+  const g = parseInt(clean.slice(2, 4), 16)
+  const b = parseInt(clean.slice(4, 6), 16)
+  return r * 0.299 + g * 0.587 + b * 0.114 > 186
+}
 
 declare global {
   interface Window {
@@ -131,8 +147,9 @@ export function FloatingToolbar() {
   const activeDoc = useEditorStore((s) => s.activeDoc)
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
 
-  const [customHex, setCustomHex] = useState('#c4a7f7')
-  const [showCustomColorInput, setShowCustomColorInput] = useState(false)
+  const dockRef = useRef<HTMLDivElement | null>(null)
+  const [customHex, setCustomHex] = useState('#7c3aed')
+  const [showCustomInput, setShowCustomInput] = useState(false)
   const [recording, setRecording] = useState(false)
   const [recordSec, setRecordSec] = useState(0)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -141,6 +158,25 @@ export function FloatingToolbar() {
   const imageInputRef = useRef<HTMLInputElement | null>(null)
 
   const currentPage = activeDoc?.manifest.pages[currentPageIndex] ?? null
+
+  // Close flyouts smoothly when clicking outside the dock
+  useEffect(() => {
+    if (!openFlyout) return
+    const onDown = (e: PointerEvent) => {
+      if (dockRef.current && !dockRef.current.contains(e.target as Node)) {
+        setOpenFlyout(null)
+      }
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  }, [openFlyout, setOpenFlyout])
+
+  const handleSelectTool = (id: ActiveToolId) => {
+    if (id !== 'lasso') {
+      window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
+    }
+    selectTool(id)
+  }
 
   const insertTextBoxQuick = () => {
     if (!currentPage) return
@@ -155,10 +191,10 @@ export function FloatingToolbar() {
           id: `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           x: 72,
           y: 120 + (prev.textBoxes.length % 5) * 32,
-          w: 250,
-          h: 64,
+          w: 260,
+          h: 68,
           text: '',
-          fontFamily: '"Plus Jakarta Sans Variable", sans-serif',
+          fontFamily: '"Plus Jakarta Sans Variable", "Segoe UI Variable", sans-serif',
           fontSize: 16,
           bold: false,
           italic: false,
@@ -206,12 +242,12 @@ export function FloatingToolbar() {
         ...prev.stickyNotes,
         {
           id: `sn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          x: 340,
+          x: 280,
           y: 110 + (prev.stickyNotes.length % 4) * 36,
-          w: 200,
-          h: 150,
+          w: 260,
+          h: 200,
           text: '',
-          color: '#fef08a',
+          color: '#fef3c7',
           collapsed: false,
           zIndex: 15
         }
@@ -229,9 +265,8 @@ export function FloatingToolbar() {
     try {
       const buf = await file.arrayBuffer()
       if (buf.byteLength === 0) throw new Error('Empty image file')
-      // Measure natural image dimensions so pasted images preserve their exact aspect ratio!
-      let w = 280
-      let h = 190
+      let w = 300
+      let h = 200
       try {
         const objUrl = URL.createObjectURL(file)
         const dim = await new Promise<{ nw: number; nh: number }>((resolve, reject) => {
@@ -242,13 +277,13 @@ export function FloatingToolbar() {
         })
         URL.revokeObjectURL(objUrl)
         if (dim.nw > 0 && dim.nh > 0) {
-          const maxW = 340
+          const maxW = 360
           const scale = Math.min(1, maxW / dim.nw)
           w = Math.max(80, Math.round(dim.nw * scale))
           h = Math.max(60, Math.round(dim.nh * scale))
         }
       } catch {
-        // fallback dimensions
+        // Fallback size
       }
       const ext = file.type.split('/')[1]?.replace('svg+xml', 'svg') || 'png'
       const assetFileName = await window.notifyAPI.annotations.saveAsset(
@@ -263,20 +298,20 @@ export function FloatingToolbar() {
           ...prev.images,
           {
             id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-            x: 110,
-            y: 140,
+            x: 96,
+            y: 120,
             w,
             h,
             assetFileName,
             opacity: 1,
-            borderRadius: 8,
+            borderRadius: 6,
             zIndex: 8
           }
         ]
       }))
-      toast.success('Image pasted to page')
+      toast.success('Image pasted onto page')
     } catch {
-      toast.error('Could not insert image (file may be unreadable)')
+      toast.error('Could not insert image')
     }
   }
 
@@ -291,7 +326,6 @@ export function FloatingToolbar() {
       }
       return
     }
-
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const recorder = new MediaRecorder(stream)
@@ -339,7 +373,7 @@ export function FloatingToolbar() {
     }
   }
 
-  // Global Ctrl+V Windows Clipboard Image Paste (supports both OS clipboard & internal Cut/Copy image!)
+  // Global Ctrl+V clipboard paste (OS image OR internal cut/copy image)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (
@@ -361,7 +395,6 @@ export function FloatingToolbar() {
           }
         }
       }
-      // Fallback: paste internally Cut/Copied image onto current page
       const internalImg = getCopiedImage()
       if (internalImg && currentPage) {
         e.preventDefault()
@@ -385,16 +418,13 @@ export function FloatingToolbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDoc, currentPageIndex])
 
-  // Flush dirty pages on window close
   useEffect(() => {
-    const onBeforeUnload = () => {
-      void flushAllDirty()
-    }
+    const onBeforeUnload = () => void flushAllDirty()
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [flushAllDirty])
 
-  // Global Ink & Undo/Redo keyboard shortcuts (including Noteastic 2nd-press flyout!)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -404,7 +434,6 @@ export function FloatingToolbar() {
       ) {
         return
       }
-
       const key = e.key.toLowerCase()
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault()
@@ -414,24 +443,28 @@ export function FloatingToolbar() {
         e.preventDefault()
         redo()
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (key === 'p') selectTool('pen')
-        else if (key === 'h') selectTool('highlighter')
-        else if (key === 'e') selectTool('eraser')
-        else if (key === 'l') selectTool('line')
-        else if (key === 's') selectTool('shape')
-        else if (key === 'a') selectTool('lasso')
-        else if (key === 't') selectTool('text')
+        if (key === 'p') handleSelectTool('pen')
+        else if (key === 'h') handleSelectTool('highlighter')
+        else if (key === 'e') handleSelectTool('eraser')
+        else if (key === 'l') handleSelectTool('line')
+        else if (key === 's') handleSelectTool('shape')
+        else if (key === 'a') handleSelectTool('lasso')
+        else if (key === 't') handleSelectTool('text')
         else if (key === 'm') insertMathBoxQuick()
         else if (key === 'n') insertStickyQuick()
-        else if (key === 'k') selectTool('laser')
+        else if (key === 'k') handleSelectTool('laser')
         else if (key === 'r') toggleRuler()
         else if (key === 'g') toggleProtractor()
-        else if (key === 'v') selectTool('pan')
-        else if (key === 'escape') setOpenFlyout(null)
+        else if (key === 'v') handleSelectTool('pan')
+        else if (key === 'escape') {
+          setOpenFlyout(null)
+          window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [redo, selectTool, setOpenFlyout, toggleProtractor, toggleRuler, undo])
 
   const currentColor =
@@ -443,7 +476,7 @@ export function FloatingToolbar() {
 
   const handleEyeDropper = async () => {
     if (!window.EyeDropper) {
-      toast.info('Eyedropper is unavailable on this display driver')
+      toast.info('Eyedropper unavailable on this display driver')
       return
     }
     try {
@@ -454,7 +487,7 @@ export function FloatingToolbar() {
         toast.success(`Picked ${res.sRGBHex}`)
       }
     } catch {
-      // User pressed Escape
+      // Cancelled
     }
   }
 
@@ -463,98 +496,99 @@ export function FloatingToolbar() {
     if (!page) return
     clearPage(page.id)
     setOpenFlyout(null)
-    toast.success(`Cleared page ${currentPageIndex + 1}`, {
+    toast.success(`Cleared Page ${currentPageIndex + 1}`, {
       action: { label: 'Undo', onClick: undo }
     })
   }
 
-  const tools: Array<{ id: ActiveToolId; label: string; shortcut: string; Icon: typeof PenTool }> = [
-    { id: 'pen', label: 'Pen', shortcut: 'P', Icon: PenTool },
-    { id: 'highlighter', label: 'Highlighter', shortcut: 'H', Icon: Highlighter },
-    { id: 'eraser', label: 'Eraser', shortcut: 'E', Icon: Eraser },
+  const primaryTools: Array<{
+    id: ActiveToolId
+    label: string
+    shortcut: string
+    Icon: typeof PenTool
+    hasMenu?: boolean
+  }> = [
+    { id: 'pen', label: 'Pen', shortcut: 'P', Icon: PenTool, hasMenu: true },
+    { id: 'highlighter', label: 'Highlighter', shortcut: 'H', Icon: Highlighter, hasMenu: true },
+    { id: 'eraser', label: 'Eraser', shortcut: 'E', Icon: Eraser, hasMenu: true },
     { id: 'line', label: 'Line', shortcut: 'L', Icon: Minus },
-    { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes },
-    { id: 'lasso', label: 'Lasso', shortcut: 'A', Icon: Lasso },
+    { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes, hasMenu: true },
+    { id: 'lasso', label: 'Lasso', shortcut: 'A', Icon: Lasso, hasMenu: true },
+    { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: Sparkles },
     { id: 'pan', label: 'Pan', shortcut: 'V', Icon: Hand }
   ]
 
   const isBottom = toolbarDock === 'bottom'
-  const flyoutPositionClass = isBottom ? 'bottom-full mb-2.5' : 'top-full mt-2.5'
+  const popPos = isBottom ? 'bottom-full mb-3' : 'top-full mt-3'
 
   return (
     <div
-      className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 ${
-        isBottom ? 'bottom-5' : 'top-3'
+      ref={dockRef}
+      className={`pointer-events-none absolute left-1/2 z-40 -translate-x-1/2 cursor-default select-none ${
+        isBottom ? 'bottom-5' : 'top-3.5'
       }`}
     >
-      <div className="pointer-events-auto relative flex items-center gap-1 rounded-[16px] px-2 py-1.5 notify-glass">
+      {/* BRAND-NEW MINIMALIST STUDIO MATERIAL DOCK */}
+      <div className="notify-material pointer-events-auto relative flex h-[52px] items-center gap-1 rounded-[18px] px-2.5">
         {/* Undo / Redo */}
-        <button
-          type="button"
-          disabled={undoStackLen === 0}
-          onClick={undo}
-          title="Undo (Ctrl+Z)"
-          aria-label="Undo"
-          className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-        >
-          <Undo2 className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            disabled={undoStackLen === 0}
+            onClick={undo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"
+          >
+            <Undo2 className="h-[17px] w-[17px]" strokeWidth={1.85} />
+          </button>
+          <button
+            type="button"
+            disabled={redoStackLen === 0}
+            onClick={redo}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"
+          >
+            <Redo2 className="h-[17px] w-[17px]" strokeWidth={1.85} />
+          </button>
+        </div>
 
-        <button
-          type="button"
-          disabled={redoStackLen === 0}
-          onClick={redo}
-          title="Redo (Ctrl+Y)"
-          aria-label="Redo"
-          className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-        >
-          <Redo2 className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
+        {/* Core Tools */}
+        <div className="flex items-center gap-1">
+          {primaryTools.map(({ id, label, shortcut, Icon, hasMenu }) => {
+            const active = activeTool === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSelectTool(id)}
+                title={`${label} (${shortcut})${hasMenu ? ' — Click again for settings' : ''}`}
+                aria-label={label}
+                className={`relative flex h-9.5 w-9.5 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.15 : 1.8} />
+                {hasMenu && active && (
+                  <span className="absolute bottom-[3px] h-[3px] w-3 rounded-full bg-current opacity-65" />
+                )}
+              </button>
+            )
+          })}
+        </div>
 
-        {/* Core Drawing Tools with layoutId gliding pill */}
-        {tools.map(({ id, label, shortcut, Icon }) => {
-          const active = activeTool === id
-          const hasFlyout =
-            id === 'pen' || id === 'highlighter' || id === 'eraser' || id === 'shape' || id === 'lasso'
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => selectTool(id)}
-              title={`${label} (${shortcut})${hasFlyout ? ' · Tap again for options' : ''}`}
-              aria-label={label}
-              className={`relative flex h-9 w-9 flex-col items-center justify-center rounded-xl transition-colors ${
-                active
-                  ? 'text-[var(--accent-fg)]'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="active-tool-pill"
-                  transition={SPRING_SNAPPY}
-                  className="absolute inset-0 rounded-xl bg-[var(--accent)]"
-                />
-              )}
-              <Icon className="relative z-10 h-4 w-4" strokeWidth={1.9} />
-              {hasFlyout && active && (
-                <ChevronDown
-                  className="relative z-10 -mt-0.5 h-2.5 w-2.5 opacity-75"
-                  strokeWidth={2.5}
-                />
-              )}
-            </button>
-          )
-        })}
+        <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
-
-        {/* Unlimited Color Swatches Rack + Dashed '+' Picker */}
-        <div className="flex max-w-[270px] items-center gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Color Swatches Rack (High-contrast outer border so white never vanishes in Light Mode!) */}
+        <div className="flex max-w-[260px] items-center gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {colorSwatches.map((hex) => {
             const active = currentColor.toLowerCase() === hex.toLowerCase()
+            const light = isLightHex(hex)
             return (
               <button
                 key={hex}
@@ -566,12 +600,24 @@ export function FloatingToolbar() {
                 }}
                 title={`${hex} (Right-click to remove)`}
                 aria-label={`Color ${hex}`}
-                className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/25 transition-transform hover:scale-110 ${
-                  active ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]' : ''
+                className={`relative flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
+                  active
+                    ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
+                    : ''
                 }`}
-                style={{ backgroundColor: hex }}
+                style={{
+                  backgroundColor: hex,
+                  boxShadow: light
+                    ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.28)'
+                    : 'inset 0 0 0 1px rgba(255, 255, 255, 0.16)'
+                }}
               >
-                {active && <span className="h-1.5 w-1.5 rounded-full bg-white shadow-xs" />}
+                {active && (
+                  <Check
+                    className={`h-3.5 w-3.5 ${light ? 'text-neutral-900' : 'text-white'}`}
+                    strokeWidth={3}
+                  />
+                )}
               </button>
             )
           })}
@@ -579,53 +625,90 @@ export function FloatingToolbar() {
           <button
             type="button"
             onClick={() => setOpenFlyout(openFlyout === 'color' ? null : 'color')}
-            title="Add Custom Color or Pick from Canvas"
+            title="Full Color Palette & Custom Hex"
             aria-label="Custom colors"
-            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed transition-colors ${
+            className={`flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-dashed transition-colors ${
               openFlyout === 'color'
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--accent)]/60 text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
             }`}
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2.25} />
+            <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
           </button>
         </div>
 
-        <span className="mx-1 h-5 w-px bg-[var(--border-subtle)]" />
+        <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        {/* Palm Rejection (Stylus Only) + Dock Position + Save Status */}
-        <button
-          type="button"
-          onClick={() => {
-            toggleStylusOnly()
-            toast.info(
-              stylusOnly ? 'Touch & mouse drawing enabled' : 'Palm Rejection On (Stylus Only)'
-            )
-          }}
-          title={stylusOnly ? 'Palm Rejection: ON (Stylus Only)' : 'Palm Rejection: OFF'}
-          aria-label="Toggle Palm Rejection"
-          className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
-            stylusOnly
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <ShieldCheck className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        {/* Right Controls: Palm Rejection, Ruler quick button, Dock toggle, Insert/More */}
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              toggleStylusOnly()
+              toast.info(
+                stylusOnly ? 'Touch & mouse drawing enabled' : 'Palm Rejection ON (Stylus Only)'
+              )
+            }}
+            title={stylusOnly ? 'Palm Rejection: ON' : 'Palm Rejection: OFF'}
+            aria-label="Toggle Palm Rejection"
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              stylusOnly
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <ShieldCheck className="h-[17px] w-[17px]" strokeWidth={1.85} />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setToolbarDock(isBottom ? 'top' : 'bottom')}
-          title={isBottom ? 'Dock Toolbar to Top' : 'Dock Toolbar to Bottom'}
-          aria-label="Toggle toolbar dock position"
-          className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          {isBottom ? (
-            <ArrowUpToLine className="h-3.5 w-3.5" strokeWidth={1.75} />
-          ) : (
-            <ArrowDownToLine className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <button
+            type="button"
+            onClick={() => setToolbarDock(isBottom ? 'top' : 'bottom')}
+            title={isBottom ? 'Move Dock to Top' : 'Move Dock to Bottom'}
+            aria-label="Toggle dock position"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {isBottom ? (
+              <ArrowUpToLine className="h-[16px] w-[16px]" strokeWidth={1.85} />
+            ) : (
+              <ArrowDownToLine className="h-[16px] w-[16px]" strokeWidth={1.85} />
+            )}
+          </button>
+
+          {recording && (
+            <button
+              type="button"
+              onClick={() => void toggleVoiceRecording()}
+              className="mx-1 flex h-8 cursor-pointer items-center gap-1.5 rounded-xl bg-rose-500/18 px-2.5 text-[12px] font-semibold text-rose-500 tabular-nums hover:bg-rose-500/25"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              {String(Math.floor(recordSec / 60)).padStart(2, '0')}:
+              {String(recordSec % 60).padStart(2, '0')}
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={() => setOpenFlyout(openFlyout === 'more' ? null : 'more')}
+            title="Tools & Insert (Ruler, Protractor, Sticky, Math, Image, Voice)"
+            aria-label="More precision tools"
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              openFlyout === 'more' || ruler.visible || protractor.visible
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <MoreHorizontal className="h-[18px] w-[18px]" strokeWidth={2} />
+          </button>
+
+          {saveStatus !== 'idle' && (
+            <span
+              title={saveStatus === 'saving' ? 'Saving...' : 'Saved'}
+              className={`ml-1 mr-1 h-2 w-2 rounded-full ${
+                saveStatus === 'saving' ? 'animate-pulse bg-amber-500' : 'bg-emerald-500'
+              }`}
+            />
+          )}
+        </div>
 
         <input
           ref={imageInputRef}
@@ -639,76 +722,54 @@ export function FloatingToolbar() {
           }}
         />
 
-        {recording && (
-          <button
-            type="button"
-            onClick={() => void toggleVoiceRecording()}
-            className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500/20 px-2.5 font-mono text-[11px] font-semibold text-rose-400 tabular-nums hover:bg-rose-500/30"
-          >
-            <Square className="h-3 w-3 fill-rose-400" />
-            {String(Math.floor(recordSec / 60)).padStart(2, '0')}:
-            {String(recordSec % 60).padStart(2, '0')}
-          </button>
-        )}
-
-        {/* More Precision Tools Menu (Laser, Ruler, Protractor, Text, Math, Sticky, Image, Audio) */}
-        <button
-          type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'more' ? null : 'more')}
-          title="More Tools: Laser Pointer (K), Ruler (R), Protractor (G)"
-          aria-label="More precision tools"
-          className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
-            openFlyout === 'more' || activeTool === 'laser' || ruler.visible || protractor.visible
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
-        </button>
-
-        {saveStatus !== 'idle' && (
-          <span
-            title={saveStatus === 'saving' ? 'Saving annotations...' : 'All annotations saved'}
-            className={`ml-0.5 h-2 w-2 rounded-full transition-colors ${
-              saveStatus === 'saving' ? 'animate-pulse bg-amber-400' : 'bg-emerald-400'
-            }`}
-          />
-        )}
-
         {/* ====================================================================
-            STUDIO SPRING FLYOUTS (Pen / Highlighter / Eraser / Shapes / Lasso / Color)
+            REBUILT CLEAN MATERIAL FLYOUTS
             ==================================================================== */}
         <AnimatePresence>
+          {/* PEN FLYOUT */}
           {openFlyout === 'pen' && (
             <motion.div
-              key="flyout-pen"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute left-8 ${flyoutPositionClass} z-50 w-[312px] rounded-2xl p-4 text-[12px]`}
+              key="dock-pen"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute left-10 ${popPos} z-50 w-[308px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Pen Engine
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenFlyout(null)}
-                  aria-label="Close pen options"
-                  className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+              {/* Quick Physical Thickness Dot Presets */}
+              <div className="mb-4 flex items-center justify-between gap-1.5 rounded-xl bg-[var(--bg-canvas)] p-1.5 ring-1 ring-[var(--border-subtle)]">
+                {PEN_SIZE_PRESETS.map((sz) => {
+                  const active = Math.abs(penSize - sz) < 0.4
+                  const dotPx = Math.min(20, Math.max(5, sz * 1.8))
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setPenConfig({ penSize: sz })}
+                      title={`${sz} pt`}
+                      className={`flex h-9 flex-1 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span
+                        className="rounded-full"
+                        style={{
+                          width: dotPx,
+                          height: dotPx,
+                          backgroundColor: activeColor,
+                          boxShadow: isLightHex(activeColor)
+                            ? '0 0 0 1px rgba(15,23,42,0.35)'
+                            : undefined
+                        }}
+                      />
+                    </button>
+                  )
+                })}
               </div>
 
-              <PenLivePreview
-                color={activeColor}
-                size={penSize}
-                opacity={penOpacity}
-                dash={penDash}
-              />
-
+              {/* 2x3 Clean Pen Nib Grid */}
               <div className="grid grid-cols-3 gap-1.5">
                 {(Object.keys(PEN_PROFILES) as PenStyleId[]).map((id) => {
                   const active = penStyle === id
@@ -717,30 +778,32 @@ export function FloatingToolbar() {
                       key={id}
                       type="button"
                       onClick={() => setPenStyle(id)}
-                      className={`rounded-xl border py-1.5 text-[11px] font-medium transition-all ${
+                      className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 transition-colors ${
                         active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      {PEN_PROFILES[id].label}
+                      <PenStyleGlyph styleId={id} />
+                      <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        {PEN_PROFILES[id].label}
+                      </span>
                     </button>
                   )
                 })}
               </div>
 
-              <div className="mt-4 space-y-3.5">
-                <StudioSlider
-                  label="Thickness"
+              <div className="mt-4 space-y-3">
+                <PrecisionSlider
+                  label="Stroke Size"
                   valueLabel={`${penSize.toFixed(1)} pt`}
-                  min={1}
+                  min={0.5}
                   max={20}
                   step={0.5}
                   value={penSize}
                   onChange={(v) => setPenConfig({ penSize: v })}
                 />
-
-                <StudioSlider
+                <PrecisionSlider
                   label="Opacity"
                   valueLabel={`${Math.round(penOpacity * 100)}%`}
                   min={0.2}
@@ -750,15 +813,15 @@ export function FloatingToolbar() {
                   onChange={(v) => setPenConfig({ penOpacity: v })}
                 />
 
-                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-1">
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
                   {(['solid', 'dashed', 'dotted'] as const).map((d) => (
                     <button
                       key={d}
                       type="button"
                       onClick={() => setPenConfig({ penDash: d })}
-                      className={`rounded-lg py-1.5 text-[11px] font-medium capitalize transition-colors ${
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11.5px] font-semibold capitalize transition-colors ${
                         penDash === d
-                          ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -767,16 +830,14 @@ export function FloatingToolbar() {
                   ))}
                 </div>
 
-                <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2.5">
-                  <StudioToggle
+                <div className="border-t border-[var(--border-subtle)] pt-1.5">
+                  <CleanSwitch
                     label="Stylus Pressure"
-                    description="Dynamic stroke width from pen force"
                     checked={penPressure}
                     onChange={() => setPenConfig({ penPressure: !penPressure })}
                   />
-                  <StudioToggle
+                  <CleanSwitch
                     label="Hold-to-Shape Snap"
-                    description="Pause briefly to snap lines & circles"
                     checked={holdToShape}
                     onChange={() => setPenConfig({ holdToShape: !holdToShape })}
                   />
@@ -785,58 +846,58 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
+          {/* HIGHLIGHTER FLYOUT */}
           {openFlyout === 'highlighter' && (
             <motion.div
-              key="flyout-highlighter"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute left-16 ${flyoutPositionClass} z-50 w-[286px] rounded-2xl p-4 text-[12px]`}
+              key="dock-hl"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute left-20 ${popPos} z-50 w-[280px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Highlighter
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenFlyout(null)}
-                  aria-label="Close highlighter options"
-                  className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+              <div className="mb-4 flex items-center gap-1.5 rounded-xl bg-[var(--bg-canvas)] p-1.5 ring-1 ring-[var(--border-subtle)]">
+                {HL_SIZE_PRESETS.map((sz) => {
+                  const active = Math.abs(highlighterSize - sz) < 2
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setHighlighterConfig({ highlighterSize: sz })}
+                      className={`flex h-9 flex-1 cursor-pointer items-center justify-center rounded-lg text-[11.5px] font-semibold tabular-nums transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  )
+                })}
               </div>
 
-              <HighlighterLivePreview
-                color={highlighterColor}
-                size={highlighterSize}
-                opacity={highlighterOpacity}
-              />
-
-              <div className="space-y-3.5">
-                <StudioSlider
+              <div className="space-y-3">
+                <PrecisionSlider
                   label="Tip Width"
                   valueLabel={`${highlighterSize} pt`}
                   min={8}
-                  max={42}
+                  max={44}
                   step={2}
                   value={highlighterSize}
                   onChange={(v) => setHighlighterConfig({ highlighterSize: v })}
                 />
-                <StudioSlider
+                <PrecisionSlider
                   label="Opacity"
                   valueLabel={`${Math.round(highlighterOpacity * 100)}%`}
                   min={0.18}
-                  max={0.6}
-                  step={0.04}
+                  max={0.62}
+                  step={0.02}
                   value={highlighterOpacity}
                   onChange={(v) => setHighlighterConfig({ highlighterOpacity: v })}
                 />
-                <div className="border-t border-[var(--border-subtle)] pt-2">
-                  <StudioToggle
+                <div className="border-t border-[var(--border-subtle)] pt-1.5">
+                  <CleanSwitch
                     label="Auto-Straight Line"
-                    description="Snap highlights neatly along text lines"
                     checked={highlighterStraightLine}
                     onChange={() =>
                       setHighlighterConfig({ highlighterStraightLine: !highlighterStraightLine })
@@ -847,33 +908,20 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
+          {/* ERASER FLYOUT */}
           {openFlyout === 'eraser' && (
             <motion.div
-              key="flyout-eraser"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute left-24 ${flyoutPositionClass} z-50 w-[304px] rounded-2xl p-4 text-[12px]`}
+              key="dock-eraser"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute left-28 ${popPos} z-50 w-[292px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Eraser Engine
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenFlyout(null)}
-                  aria-label="Close eraser options"
-                  className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-1">
+              <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
                 {(
                   [
-                    { id: 'partial', label: 'Split' },
+                    { id: 'partial', label: 'Precision' },
                     { id: 'stroke', label: 'Stroke' },
                     { id: 'highlighter-only', label: 'Highlight' }
                   ] as Array<{ id: EraserModeId; label: string }>
@@ -882,9 +930,9 @@ export function FloatingToolbar() {
                     key={m.id}
                     type="button"
                     onClick={() => setEraserConfig({ eraserMode: m.id })}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`cursor-pointer rounded-lg py-1.5 text-[11.5px] font-semibold transition-colors ${
                       eraserMode === m.id
-                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -893,49 +941,61 @@ export function FloatingToolbar() {
                 ))}
               </div>
 
-              <div className="mt-3.5 flex items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80">
-                  <span
-                    className="rounded-full border-2 border-[var(--accent)] bg-[var(--accent-soft)] transition-all duration-150"
-                    style={{
-                      width: `${Math.min(34, Math.max(8, eraserSize * 0.72))}px`,
-                      height: `${Math.min(34, Math.max(8, eraserSize * 0.72))}px`
-                    }}
-                  />
-                </div>
-                <div className="flex-1">
-                  <StudioSlider
-                    label="Eraser Diameter"
-                    valueLabel={`${eraserSize} pt`}
-                    min={6}
-                    max={48}
-                    step={2}
-                    value={eraserSize}
-                    onChange={(v) => setEraserConfig({ eraserSize: v })}
-                  />
-                </div>
+              {/* Quick Circle Size Presets */}
+              <div className="mt-3.5 flex items-center gap-1.5 rounded-xl bg-[var(--bg-canvas)] p-1.5 ring-1 ring-[var(--border-subtle)]">
+                {ERASER_SIZE_PRESETS.map((sz) => {
+                  const active = Math.abs(eraserSize - sz) <= 2
+                  const d = Math.min(24, Math.max(8, sz * 0.55))
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setEraserConfig({ eraserSize: sz })}
+                      title={`${sz} pt`}
+                      className={`flex h-9 flex-1 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                        active
+                          ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                          : 'hover:bg-[var(--bg-hover)]'
+                      }`}
+                    >
+                      <span
+                        className="rounded-full border-2 border-[var(--text-primary)]"
+                        style={{ width: d, height: d }}
+                      />
+                    </button>
+                  )
+                })}
               </div>
 
-              <div className="mt-3.5 space-y-0.5 border-t border-[var(--border-subtle)] pt-2.5">
-                <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Selective Erase Filter
-                </p>
-                <StudioToggle
+              <div className="mt-3.5">
+                <PrecisionSlider
+                  label="Eraser Diameter"
+                  valueLabel={`${eraserSize} pt`}
+                  min={6}
+                  max={56}
+                  step={2}
+                  value={eraserSize}
+                  onChange={(v) => setEraserConfig({ eraserSize: v })}
+                />
+              </div>
+
+              <div className="mt-2 border-t border-[var(--border-subtle)] pt-1.5">
+                <CleanSwitch
                   label="Pen Strokes"
                   checked={erasePen}
                   onChange={() => setEraserConfig({ erasePen: !erasePen })}
                 />
-                <StudioToggle
+                <CleanSwitch
                   label="Highlighter"
                   checked={eraseHighlighter}
                   onChange={() => setEraserConfig({ eraseHighlighter: !eraseHighlighter })}
                 />
-                <StudioToggle
+                <CleanSwitch
                   label="Lines & Arrows"
                   checked={eraseLines}
                   onChange={() => setEraserConfig({ eraseLines: !eraseLines })}
                 />
-                <StudioToggle
+                <CleanSwitch
                   label="Shapes"
                   checked={eraseShapes}
                   onChange={() => setEraserConfig({ eraseShapes: !eraseShapes })}
@@ -945,7 +1005,7 @@ export function FloatingToolbar() {
               <button
                 type="button"
                 onClick={handleClearCurrentPage}
-                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/12 py-2 text-[12px] font-semibold text-rose-400 transition-colors hover:bg-rose-500/20"
+                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 py-2 text-[12.5px] font-semibold text-rose-500 transition-colors hover:bg-rose-500/18"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Clear Page {currentPageIndex + 1}
@@ -953,30 +1013,16 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
+          {/* 16 GEOMETRIC SHAPES 4x4 ICON FLYOUT */}
           {openFlyout === 'shape' && (
             <motion.div
-              key="flyout-shape"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute left-20 ${flyoutPositionClass} z-50 w-[348px] rounded-2xl p-4 text-[12px]`}
+              key="dock-shape"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute left-28 ${popPos} z-50 w-[336px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  16 Geometric Shapes &amp; Vectors
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenFlyout(null)}
-                  aria-label="Close shape options"
-                  className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Crisp 4x4 Visual Icon Grid — all 16 shapes visible with zero scrolling */}
               <div className="grid grid-cols-4 gap-1.5">
                 {SHAPE_LIST.map((sh) => {
                   const active = shapeType === sh.id
@@ -986,23 +1032,28 @@ export function FloatingToolbar() {
                       type="button"
                       title={sh.label}
                       onClick={() => setShapeConfig({ shapeType: sh.id })}
-                      className={`group flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2 transition-all ${
+                      className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2.5 transition-colors ${
                         active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] shadow-xs'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       <ShapeIconSvg shapeType={sh.id} />
-                      <span className="w-full truncate text-center text-[9.5px] font-medium leading-tight">
-                        {sh.label.replace(' / Oval', '').replace('Right Triangle', 'Right △').replace('Rounded Rect', 'Round Rect').replace('Double Arrow', '2-Way').replace('Curved Arrow', 'Curved')}
+                      <span className="w-full truncate text-center text-[10px] font-medium text-[var(--text-primary)]">
+                        {sh.label
+                          .replace(' / Oval', '')
+                          .replace('Right Triangle', 'Right △')
+                          .replace('Rounded Rect', 'Round')
+                          .replace('Double Arrow', '2-Way')
+                          .replace('Curved Arrow', 'Curved')}
                       </span>
                     </button>
                   )
                 })}
               </div>
 
-              <div className="mt-3.5 space-y-3 border-t border-[var(--border-subtle)] pt-3">
-                <StudioSlider
+              <div className="mt-4 space-y-3 border-t border-[var(--border-subtle)] pt-3">
+                <PrecisionSlider
                   label="Stroke Width"
                   valueLabel={`${shapeStrokeWidth} pt`}
                   min={1}
@@ -1011,16 +1062,15 @@ export function FloatingToolbar() {
                   value={shapeStrokeWidth}
                   onChange={(v) => setShapeConfig({ shapeStrokeWidth: v })}
                 />
-
-                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-1">
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
                   {(['solid', 'dashed', 'dotted'] as const).map((d) => (
                     <button
                       key={d}
                       type="button"
                       onClick={() => setShapeConfig({ shapeDash: d })}
-                      className={`rounded-lg py-1.5 text-[11px] font-medium capitalize transition-colors ${
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11.5px] font-semibold capitalize transition-colors ${
                         shapeDash === d
-                          ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -1028,10 +1078,8 @@ export function FloatingToolbar() {
                     </button>
                   ))}
                 </div>
-
-                <StudioToggle
-                  label="Translucent Fill"
-                  description="Soft 15% interior tint matching stroke color"
+                <CleanSwitch
+                  label="Soft Interior Fill"
                   checked={shapeFillEnabled}
                   onChange={() => setShapeConfig({ shapeFillEnabled: !shapeFillEnabled })}
                 />
@@ -1039,37 +1087,25 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
+          {/* LASSO FLYOUT */}
           {openFlyout === 'lasso' && (
             <motion.div
-              key="flyout-lasso"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute left-44 ${flyoutPositionClass} z-50 w-64 rounded-2xl p-4 text-[12px]`}
+              key="dock-lasso"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute left-48 ${popPos} z-50 w-[256px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Lasso Selection
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setOpenFlyout(null)}
-                  aria-label="Close lasso options"
-                  className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-1">
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
                 {(['freehand', 'rect'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setLassoConfig({ lassoMode: m })}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`cursor-pointer rounded-lg py-1.5 text-[12px] font-semibold transition-colors ${
                       lassoMode === m
-                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -1077,22 +1113,18 @@ export function FloatingToolbar() {
                   </button>
                 ))}
               </div>
-
-              <div className="mt-3 space-y-0.5 border-t border-[var(--border-subtle)] pt-2.5">
-                <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Include in Selection
-                </p>
-                <StudioToggle
+              <div className="mt-2.5 border-t border-[var(--border-subtle)] pt-1.5">
+                <CleanSwitch
                   label="Pen Strokes"
                   checked={lassoPen}
                   onChange={() => setLassoConfig({ lassoPen: !lassoPen })}
                 />
-                <StudioToggle
+                <CleanSwitch
                   label="Highlighter"
                   checked={lassoHighlighter}
                   onChange={() => setLassoConfig({ lassoHighlighter: !lassoHighlighter })}
                 />
-                <StudioToggle
+                <CleanSwitch
                   label="Shapes & Lines"
                   checked={lassoShapes}
                   onChange={() => setLassoConfig({ lassoShapes: !lassoShapes })}
@@ -1101,129 +1133,136 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
+          {/* MORE / PRECISION TOOLS & INSERT FLYOUT */}
           {openFlyout === 'more' && (
             <motion.div
-              key="flyout-more"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-glass absolute right-0 ${flyoutPositionClass} z-50 w-64 rounded-2xl p-3 text-[12px]`}
+              key="dock-more"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute right-0 ${popPos} z-50 w-[276px] cursor-default rounded-2xl p-2.5 text-[13px]`}
             >
-              <p className="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Precision Tools
-              </p>
+              {/* Laser Mode Bar */}
+              <div className="mb-2 rounded-xl bg-[var(--bg-canvas)] p-2.5 ring-1 ring-[var(--border-subtle)]">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                    <Sparkles className="h-3.5 w-3.5 text-rose-500" />
+                    Laser Style
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {LASER_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => {
+                          setLaserConfig({ laserColor: c })
+                          handleSelectTool('laser')
+                        }}
+                        className={`h-4 w-4 cursor-pointer rounded-full ${
+                          laserColor === c ? 'ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-canvas)]' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['comet', 'dot', 'halo'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setLaserConfig({ laserMode: m })
+                        handleSelectTool('laser')
+                      }}
+                      className={`cursor-pointer rounded-lg py-1 text-[11px] font-semibold capitalize transition-colors ${
+                        laserMode === m
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
-                    selectTool(activeTool === 'laser' ? 'pen' : 'laser')
+                    toggleRuler()
                     setOpenFlyout(null)
                   }}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
-                    activeTool === 'laser'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-rose-400" />
-                    Laser Pointer
-                  </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">K</kbd>
-                </button>
-
-                {activeTool === 'laser' && (
-                  <div className="grid grid-cols-3 gap-1 px-2 pb-1">
-                    {(['comet', 'dot', 'halo'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setLaserConfig({ laserMode: m })}
-                        className={`rounded-md border py-1 text-[10px] capitalize ${
-                          laserMode === m
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                            : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={toggleRuler}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium transition-colors ${
                     ruler.visible
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2.5">
                     <Ruler className="h-4 w-4 text-[var(--accent)]" />
                     Ruler (Edge Snap)
                   </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">R</kbd>
+                  <span className="text-[11px] text-[var(--text-muted)]">R</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={toggleProtractor}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium transition-colors ${
+                  onClick={() => {
+                    toggleProtractor()
+                    setOpenFlyout(null)
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium transition-colors ${
                     protractor.visible
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2.5">
                     <Compass className="h-4 w-4 text-[var(--accent)]" />
                     Protractor (Arc Snap)
                   </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">G</kbd>
+                  <span className="text-[11px] text-[var(--text-muted)]">G</span>
                 </button>
 
                 <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
-                <p className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Insert on Page
-                </p>
 
                 <button
                   type="button"
                   onClick={insertTextBoxQuick}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2.5">
                     <Type className="h-4 w-4 text-[var(--accent)]" />
                     Text Box
                   </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">T</kbd>
+                  <span className="text-[11px] text-[var(--text-muted)]">T</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={insertMathBoxQuick}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2.5">
                     <Sigma className="h-4 w-4 text-[var(--accent)]" />
-                    Math / Chemistry (LaTeX)
+                    Math &amp; Chemistry
                   </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">M</kbd>
+                  <span className="text-[11px] text-[var(--text-muted)]">M</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={insertStickyQuick}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="flex items-center gap-2">
-                    <StickyNote className="h-4 w-4 text-amber-400" />
+                  <span className="flex items-center gap-2.5">
+                    <StickyNote className="h-4 w-4 text-amber-500" />
                     Sticky Note
                   </span>
-                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">N</kbd>
+                  <span className="text-[11px] text-[var(--text-muted)]">N</span>
                 </button>
 
                 <button
@@ -1232,47 +1271,42 @@ export function FloatingToolbar() {
                     setOpenFlyout(null)
                     imageInputRef.current?.click()
                   }}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="flex items-center gap-2">
-                    <ImagePlus className="h-4 w-4 text-sky-400" />
-                    Insert Image (or Ctrl+V)
+                  <span className="flex items-center gap-2.5">
+                    <ImagePlus className="h-4 w-4 text-sky-500" />
+                    Insert Image (Ctrl+V)
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void toggleVoiceRecording()}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
-                  <span className="flex items-center gap-2">
-                    <Mic className={`h-4 w-4 ${recording ? 'text-rose-400' : 'text-emerald-400'}`} />
-                    {recording ? 'Stop Voice Recording' : 'Record Voice Note'}
+                  <span className="flex items-center gap-2.5">
+                    <Mic className={`h-4 w-4 ${recording ? 'text-rose-500' : 'text-emerald-500'}`} />
+                    {recording ? 'Stop Recording' : 'Voice Note'}
                   </span>
                 </button>
               </div>
             </motion.div>
           )}
 
+          {/* 6-COLUMN LARGE CIRCULAR COLOR PALETTE FLYOUT */}
           {openFlyout === 'color' && (
             <motion.div
-              key="flyout-color"
-              initial={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: isBottom ? 6 : -6 }}
-              transition={TRANSITION_POPOVER}
-              className={`notify-material absolute right-4 ${flyoutPositionClass} z-50 w-[296px] rounded-2xl p-4 text-[12px]`}
+              key="dock-color"
+              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
+              transition={POPOVER_ANIM}
+              className={`notify-material absolute right-6 ${popPos} z-50 w-[296px] cursor-default rounded-2xl p-4`}
             >
-              {/* Screenshot-Exact 6-Column Large Circular Color Grid + Dashed '+' Button */}
               <div className="grid grid-cols-6 gap-2.5">
                 {SPECTRUM_SWATCHES.map((hex) => {
                   const selected = currentColor.toLowerCase() === hex.toLowerCase()
-                  const isLight =
-                    hex === '#ffffff' ||
-                    hex === '#f5f5f5' ||
-                    hex === '#fde047' ||
-                    hex === '#facc15' ||
-                    hex === '#00f5d4'
+                  const light = isLightHex(hex)
                   return (
                     <button
                       key={hex}
@@ -1282,47 +1316,50 @@ export function FloatingToolbar() {
                         selectColor(hex)
                         setOpenFlyout(null)
                       }}
-                      className={`flex h-8 w-8 items-center justify-center rounded-full border border-black/15 shadow-xs transition-transform hover:scale-110 ${
+                      className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
                         selected
                           ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
                           : ''
                       }`}
-                      style={{ backgroundColor: hex }}
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: light
+                          ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.25)'
+                          : 'inset 0 0 0 1px rgba(255, 255, 255, 0.12)'
+                      }}
                     >
                       {selected && (
-                        <ChevronDown
-                          className={`h-4 w-4 ${isLight ? 'text-black/85' : 'text-white'}`}
-                          strokeWidth={2.75}
+                        <Check
+                          className={`h-4 w-4 ${light ? 'text-neutral-900' : 'text-white'}`}
+                          strokeWidth={3}
                         />
                       )}
                     </button>
                   )
                 })}
 
-                {/* Dashed '+' circle right inside the 6-column grid */}
                 <button
                   type="button"
                   title="Custom Hex / Color Wheel"
-                  onClick={() => setShowCustomColorInput((v) => !v)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-dashed border-[var(--accent)] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+                  onClick={() => setShowCustomInput((v) => !v)}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 border-dashed border-[var(--accent)] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.5} />
                 </button>
               </div>
 
-              {/* Expandable Custom Hex + Wheel Picker when '+' is clicked */}
-              {showCustomColorInput && (
+              {showCustomInput && (
                 <div className="mt-3 flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1.5">
                   <label
                     title="Open color wheel"
                     className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-black/20"
                     style={{
-                      backgroundColor: /^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7'
+                      backgroundColor: /^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#7c3aed'
                     }}
                   >
                     <input
                       type="color"
-                      value={/^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#c4a7f7'}
+                      value={/^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#7c3aed'}
                       onChange={(e) => setCustomHex(e.target.value)}
                       className="sr-only"
                     />
@@ -1331,43 +1368,41 @@ export function FloatingToolbar() {
                     type="text"
                     value={customHex}
                     onChange={(e) => setCustomHex(e.target.value)}
-                    placeholder="#c4a7f7"
-                    className="min-w-0 flex-1 bg-transparent px-1 text-[12px] font-semibold text-[var(--text-primary)] focus:outline-none"
+                    placeholder="#7c3aed"
+                    className="min-w-0 flex-1 bg-transparent px-1 text-[12.5px] font-semibold text-[var(--text-primary)] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       if (/^#[0-9a-fA-F]{6}$/.test(customHex)) {
                         addColorSwatch(customHex)
-                        setShowCustomColorInput(false)
+                        setShowCustomInput(false)
                         setOpenFlyout(null)
                       }
                     }}
-                    className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)]"
+                    className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--accent-fg)]"
                   >
-                    Add
+                    Pin
                   </button>
                 </div>
               )}
 
-              {/* Bottom Divider Row: Active Color Circle + Eyedropper */}
               <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
                 <div className="flex items-center gap-3">
                   <span
-                    className="h-8 w-8 rounded-full border border-[var(--border-strong)] shadow-xs"
+                    className="h-8 w-8 rounded-full border border-[var(--border-strong)]"
                     style={{ backgroundColor: currentColor }}
-                    title={`Active color: ${currentColor}`}
                   />
                   <button
                     type="button"
                     onClick={() => void handleEyeDropper()}
                     title="Pick color from screen (Eyedropper)"
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                   >
-                    <Pipette className="h-4.5 w-4.5" strokeWidth={2} />
+                    <Pipette className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                 </div>
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] tabular-nums">
+                <span className="text-[12px] font-semibold uppercase text-[var(--text-muted)] tabular-nums">
                   {currentColor}
                 </span>
               </div>

@@ -12,7 +12,6 @@ import {
 import { toast } from 'sonner'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
-import { EASE_OUT_EXPO } from '@renderer/lib/motion'
 import { formatFileSize } from './libraryHelpers'
 
 export function LibrarySidebar() {
@@ -68,11 +67,12 @@ export function LibrarySidebar() {
   return (
     <motion.aside
       initial={{ width: 0, opacity: 0 }}
-      animate={{ width: 226, opacity: 1 }}
+      animate={{ width: 232, opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
-      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-      className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 backdrop-blur-md"
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+      className="h-full shrink-0 overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
+      <div className="flex h-full w-[232px] flex-col">
       <div className="flex-1 space-y-5 overflow-y-auto px-3 py-3.5">
         {/* Core Library Views */}
         <div className="space-y-0.5">
@@ -220,6 +220,7 @@ export function LibrarySidebar() {
             </p>
           )}
         </div>
+      </div>
       </div>
     </motion.aside>
   )

@@ -4,6 +4,7 @@ import { Popover } from 'radix-ui'
 import {
   BookOpen,
   Columns2,
+  Copy,
   Download,
   Eye,
   FilePlus2,
@@ -25,6 +26,7 @@ import {
   type PdfEyeCareFilter,
   type ReadingLayoutMode
 } from '@renderer/stores/editorStore'
+import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { PAPER_COLOR_PRESETS, TEMPLATE_LABELS } from '@renderer/lib/templates'
 import { TRANSITION_POPOVER } from '@renderer/lib/motion'
 
@@ -123,13 +125,25 @@ export function EditorTopBar({
             type="button"
             onClick={() => void toggleDocFavorite()}
             title={manifest.favorite ? 'Remove Favorite' : 'Add to Favorites'}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
           >
             <Star
               className={`h-3.5 w-3.5 ${
                 manifest.favorite ? 'fill-amber-400 text-amber-400' : ''
               }`}
             />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void useLibraryStore
+                .getState()
+                .duplicateNotebook(activeDoc.entry.relDir, activeDoc.entry.id)
+            }
+            title="Duplicate Notebook"
+            className="cursor-pointer rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Copy className="h-3.5 w-3.5" strokeWidth={1.8} />
           </button>
         </div>
       </div>

@@ -7,12 +7,28 @@ interface LaserPoint {
   t: number
 }
 
+interface LaserRipple {
+  x: number
+  y: number
+  t: number
+}
+
 interface LaserOverlayProps {
   width: number
   height: number
 }
 
-const TRAIL_LIFETIME_MS = 950
+const TRAIL_LIFETIME_MS = 1050
+const RIPPLE_LIFETIME_MS = 520
+
+function hexToRgbTuple(hex: string): string {
+  const clean = hex.replace('#', '')
+  if (clean.length !== 6) return '244, 63, 94'
+  const r = parseInt(clean.slice(0, 2), 16)
+  const g = parseInt(clean.slice(2, 4), 16)
+  const b = parseInt(clean.slice(4, 6), 16)
+  return `${r}, ${g}, ${b}`
+}
 
 export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const activeTool = useToolStore((s) => s.activeTool)
@@ -21,6 +37,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pointsRef = useRef<LaserPoint[]>([])
+  const ripplesRef = useRef<LaserRipple[]>([])
+  const cursorRef = useRef<{ x: number; y: number } | null>(null)
   const pointerDownRef = useRef(false)
   const rafRef = useRef<number | null>(null)
 
@@ -29,6 +47,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   useEffect(() => {
     if (!isActive) {
       pointsRef.current = []
+      ripplesRef.current = []
+      cursorRef.current = null
       return
     }
 
@@ -37,63 +57,100 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     canvas.width = Math.max(1, Math.round(width * dpr))
     canvas.height = Math.max(1, Math.round(height * dpr))
+    const rgbStr = hexToRgbTuple(laserColor)
 
     const renderFrame = () => {
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       const now = performance.now()
       pointsRef.current = pointsRef.current.filter((p) => now - p.t < TRAIL_LIFETIME_MS)
+      ripplesRef.current = ripplesRef.current.filter((r) => now - r.t < RIPPLE_LIFETIME_MS)
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
 
-      const pts = pointsRef.current
-      if (pts.length > 0) {
-        if (laserMode === 'comet' && pts.length > 1) {
-          for (let i = 1; i < pts.length; i++) {
-            const p0 = pts[i - 1]
-            const p1 = pts[i]
-            const life = 1 - (now - p1.t) / TRAIL_LIFETIME_MS
-            if (life <= 0) continue
-            ctx.save()
-            ctx.strokeStyle = laserColor
-            ctx.shadowColor = laserColor
-            ctx.shadowBlur = 12
-            ctx.globalAlpha = life * 0.9
-            ctx.lineWidth = Math.max(1.5, 6 * life)
-            ctx.lineCap = 'round'
-            ctx.beginPath()
-            ctx.moveTo(p0.x, p0.y)
-            ctx.lineTo(p1.x, p1.y)
-            ctx.stroke()
-            ctx.restore()
-          }
-        }
+      // 1. Expanding click ripples (zero shadowBlur overhead!)
+      for (const rp of ripplesRef.current) {
+        const progress = (now - rp.t) / RIPPLE_LIFETIME_MS
+        const ease = 1 - Math.pow(1 - progress, 3)
+        const alpha = (1 - progress) * 0.7
+        ctx.strokeStyle = `rgba(${rgbStr}, ${alpha.toFixed(3)})`
+        ctx.lineWidth = Math.max(1, 3 * (1 - progress))
+        ctx.beginPath()
+        ctx.arc(rp.x, rp.y, 10 + ease * 34, 0, Math.PI * 2)
+        ctx.stroke()
+      }
 
-        const head = pts[pts.length - 1]
-        const headLife = Math.max(0, 1 - (now - head.t) / TRAIL_LIFETIME_MS)
-        ctx.save()
-        ctx.fillStyle = laserColor
-        ctx.shadowColor = laserColor
-        ctx.shadowBlur = laserMode === 'halo' ? 24 : 14
-        ctx.globalAlpha = headLife
+      // 2. Silky multi-pass glowing comet ribbon (no slow per-segment shadowBlur!)
+      const pts = pointsRef.current
+      if (laserMode === 'comet' && pts.length > 1) {
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        for (let i = 1; i < pts.length; i++) {
+          const p0 = pts[i - 1]
+          const p1 = pts[i]
+          const age = 1 - (now - p1.t) / TRAIL_LIFETIME_MS
+          if (age <= 0) continue
+          const life = age * age // crisp natural exponential fade
+
+          // Pass A: Soft outer halo bloom
+          ctx.strokeStyle = `rgba(${rgbStr}, ${(life * 0.16).toFixed(3)})`
+          ctx.lineWidth = Math.max(4, 22 * life)
+          ctx.beginPath()
+          ctx.moveTo(p0.x, p0.y)
+          ctx.lineTo(p1.x, p1.y)
+          ctx.stroke()
+
+          // Pass B: Vivid colored mid-beam
+          ctx.strokeStyle = `rgba(${rgbStr}, ${(life * 0.72).toFixed(3)})`
+          ctx.lineWidth = Math.max(2, 9 * life)
+          ctx.beginPath()
+          ctx.moveTo(p0.x, p0.y)
+          ctx.lineTo(p1.x, p1.y)
+          ctx.stroke()
+
+          // Pass C: White-hot inner laser core
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(life * 0.92).toFixed(3)})`
+          ctx.lineWidth = Math.max(0.8, 3.2 * life)
+          ctx.beginPath()
+          ctx.moveTo(p0.x, p0.y)
+          ctx.lineTo(p1.x, p1.y)
+          ctx.stroke()
+        }
+      }
+
+      // 3. Laser emitter head (always visible when hovering in dot/halo/comet!)
+      const head =
+        cursorRef.current ??
+        (pts.length > 0 ? { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y } : null)
+
+      if (head) {
+        const pulse = 1 + Math.sin(now * 0.008) * 0.08
+        const outerR = laserMode === 'halo' ? 30 * pulse : 18
+        const grad = ctx.createRadialGradient(head.x, head.y, 1, head.x, head.y, outerR)
+        grad.addColorStop(0, `rgba(255, 255, 255, 0.98)`)
+        grad.addColorStop(0.24, `rgba(${rgbStr}, 0.92)`)
+        grad.addColorStop(0.55, `rgba(${rgbStr}, 0.28)`)
+        grad.addColorStop(1, `rgba(${rgbStr}, 0)`)
+
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.arc(head.x, head.y, outerR, 0, Math.PI * 2)
+        ctx.fill()
 
         if (laserMode === 'halo') {
-          ctx.strokeStyle = laserColor
-          ctx.lineWidth = 2.5
+          ctx.strokeStyle = `rgba(${rgbStr}, 0.85)`
+          ctx.lineWidth = 2.2
           ctx.beginPath()
-          ctx.arc(head.x, head.y, 18, 0, Math.PI * 2)
+          ctx.arc(head.x, head.y, 24 * pulse, 0, Math.PI * 2)
           ctx.stroke()
         }
 
-        ctx.beginPath()
-        ctx.arc(head.x, head.y, 5, 0, Math.PI * 2)
-        ctx.fill()
+        // Crisp glowing pin tip
         ctx.fillStyle = '#ffffff'
         ctx.beginPath()
-        ctx.arc(head.x, head.y, 2, 0, Math.PI * 2)
+        ctx.arc(head.x, head.y, pointerDownRef.current ? 4.2 : 3.2, 0, Math.PI * 2)
         ctx.fill()
-        ctx.restore()
       }
 
       rafRef.current = requestAnimationFrame(renderFrame)
@@ -107,13 +164,21 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
 
   if (!isActive) return null
 
-  const pushPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const pushEventPoints = (e: React.PointerEvent<HTMLCanvasElement>, addTrail: boolean) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    pointsRef.current.push({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      t: performance.now()
-    })
+    const now = performance.now()
+    const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
+    for (const ce of coalesced) {
+      const x = ce.clientX - rect.left
+      const y = ce.clientY - rect.top
+      cursorRef.current = { x, y }
+      if (addTrail) {
+        const last = pointsRef.current[pointsRef.current.length - 1]
+        if (!last || Math.hypot(x - last.x, y - last.y) >= 1.5) {
+          pointsRef.current.push({ x, y, t: now })
+        }
+      }
+    }
   }
 
   return (
@@ -122,15 +187,21 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
         pointerDownRef.current = true
-        pushPoint(e)
+        const rect = e.currentTarget.getBoundingClientRect()
+        const x = e.clientX - rect.left
+        const y = e.clientY - rect.top
+        cursorRef.current = { x, y }
+        ripplesRef.current.push({ x, y, t: performance.now() })
+        pointsRef.current.push({ x, y, t: performance.now() })
       }}
       onPointerMove={(e) => {
-        if (pointerDownRef.current || laserMode === 'dot') {
-          pushPoint(e)
-        }
+        pushEventPoints(e, pointerDownRef.current && laserMode === 'comet')
       }}
       onPointerUp={() => {
         pointerDownRef.current = false
+      }}
+      onPointerLeave={() => {
+        if (!pointerDownRef.current) cursorRef.current = null
       }}
       className="absolute inset-0 z-30 h-full w-full cursor-none"
       style={{ touchAction: 'none' }}

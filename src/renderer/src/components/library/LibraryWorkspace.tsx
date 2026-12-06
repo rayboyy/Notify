@@ -606,6 +606,13 @@ export function LibraryWorkspace() {
         open={notebookModalOpen}
         editingNotebook={editingNotebook}
         onClose={() => setNotebookModalOpen(false)}
+        onDuplicate={
+          editingNotebook
+            ? async () => {
+                await duplicateNotebook(editingNotebook.relDir, editingNotebook.id)
+              }
+            : undefined
+        }
         onSubmit={async (data) => {
           if (editingNotebook) {
             await updateNotebook(editingNotebook.relDir, editingNotebook.id, {

@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import katex from 'katex'
 import {
   AlignCenter,
@@ -43,17 +44,6 @@ interface ObjectsLayerProps {
   notebookId: string
   zoom: number
 }
-
-const STICKY_COLORS = [
-  '#fef08a',
-  '#bbf7d0',
-  '#ddd6fe',
-  '#fecdd3',
-  '#bae6fd',
-  '#fed7aa',
-  '#e2e8f0',
-  '#27272a'
-]
 
 const TEXT_COLORS = ['#f4f4f6', '#18181b', '#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#c4a7f7']
 
@@ -513,7 +503,7 @@ function MathBoxNode({
 }
 
 /* ============================================================================
-   3. COLLAPSIBLE STICKY NOTE NODE
+   3. MINIMALIST RESIZABLE STICKY NOTE NODE
    ============================================================================ */
 
 function StickyNoteNode({
@@ -527,23 +517,48 @@ function StickyNoteNode({
   onUpdate: (patch: Partial<StickyNoteItem>) => void
   onDelete: () => void
 }) {
-  const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
+  const dragRef = useRef<{
+    mode: 'move' | 'resize'
+    sx: number
+    sy: number
+    ox: number
+    oy: number
+    ow: number
+    oh: number
+  } | null>(null)
   const isDarkNote = item.color === '#27272a'
 
-  const startDrag = (e: React.PointerEvent) => {
+  const startDrag = (mode: 'move' | 'resize') => (e: React.PointerEvent) => {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
-    dragRef.current = { sx: e.clientX, sy: e.clientY, ox: item.x, oy: item.y }
+    dragRef.current = {
+      mode,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: item.x,
+      oy: item.y,
+      ow: item.w,
+      oh: item.h
+    }
   }
 
   const onMove = (e: React.PointerEvent) => {
     const d = dragRef.current
     if (!d) return
     e.stopPropagation()
-    onUpdate({
-      x: Math.round(d.ox + (e.clientX - d.sx) / zoom),
-      y: Math.round(d.oy + (e.clientY - d.sy) / zoom)
-    })
+    const dx = (e.clientX - d.sx) / zoom
+    const dy = (e.clientY - d.sy) / zoom
+    if (d.mode === 'move') {
+      onUpdate({
+        x: Math.round(d.ox + dx),
+        y: Math.round(d.oy + dy)
+      })
+    } else {
+      onUpdate({
+        w: Math.max(180, Math.round(d.ow + dx)),
+        h: Math.max(130, Math.round(d.oh + dy))
+      })
+    }
   }
 
   if (item.collapsed) {
@@ -551,7 +566,7 @@ function StickyNoteNode({
       <button
         type="button"
         style={{ left: item.x * zoom, top: item.y * zoom, backgroundColor: item.color, zIndex: item.zIndex }}
-        onPointerDown={startDrag}
+        onPointerDown={startDrag('move')}
         onPointerMove={onMove}
         onPointerUp={() => (dragRef.current = null)}
         onClick={(e) => {
@@ -559,9 +574,12 @@ function StickyNoteNode({
           onUpdate({ collapsed: false })
         }}
         title="Expand Sticky Note"
-        className="pointer-events-auto absolute flex h-8 w-8 items-center justify-center rounded-xl shadow-md ring-1 ring-black/15 transition-transform hover:scale-110"
+        className="pointer-events-auto absolute flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 shadow-md ring-1 ring-black/15 transition-transform hover:scale-105"
       >
         <StickyNote className={`h-4 w-4 ${isDarkNote ? 'text-white' : 'text-neutral-800'}`} />
+        <span className={`max-w-[90px] truncate text-[11px] font-semibold ${isDarkNote ? 'text-white' : 'text-neutral-800'}`}>
+          {item.text.trim() || 'Note'}
+        </span>
       </button>
     )
   }
@@ -571,50 +589,53 @@ function StickyNoteNode({
       style={{
         left: item.x * zoom,
         top: item.y * zoom,
-        width: item.w * zoom,
-        minHeight: item.h * zoom,
+        width: Math.max(180, item.w) * zoom,
+        height: Math.max(130, item.h) * zoom,
         backgroundColor: item.color,
         zIndex: item.zIndex
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute flex flex-col overflow-hidden rounded-xl shadow-xl ring-1 ring-black/15"
+      className="group/sticky pointer-events-auto absolute flex flex-col overflow-hidden rounded-2xl shadow-[0_10px_26px_-8px_rgba(0,0,0,0.28)] ring-1 ring-black/12"
     >
+      {/* Minimal Header (color dots fade in cleanly on hover) */}
       <div
-        onPointerDown={startDrag}
+        onPointerDown={startDrag('move')}
         onPointerMove={onMove}
         onPointerUp={() => (dragRef.current = null)}
-        className="flex cursor-grab items-center justify-between border-b border-black/10 px-2 py-1 active:cursor-grabbing"
+        className="flex h-8 shrink-0 cursor-grab items-center justify-between px-3 active:cursor-grabbing"
       >
-        <div className="flex items-center gap-1">
-          {STICKY_COLORS.slice(0, 6).map((hex) => (
+        <div className="flex items-center gap-1.5 opacity-45 transition-opacity group-hover/sticky:opacity-100">
+          {['#fef3c7', '#dcfce7', '#e0e7ff', '#fce7f3', '#e0f2fe', '#27272a'].map((hex) => (
             <button
               key={hex}
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => onUpdate({ color: hex })}
-              className="h-3 w-3 rounded-full border border-black/20"
+              className={`h-3.5 w-3.5 cursor-pointer rounded-full border border-black/20 transition-transform hover:scale-115 ${
+                item.color === hex ? 'ring-1 ring-black/50 ring-offset-1' : ''
+              }`}
               style={{ backgroundColor: hex }}
             />
           ))}
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover/sticky:opacity-100">
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onUpdate({ collapsed: true })}
-            title="Collapse to Pin"
-            className={`rounded p-0.5 hover:bg-black/10 ${isDarkNote ? 'text-white/80' : 'text-neutral-700'}`}
+            title="Minimize to Pill"
+            className={`cursor-pointer rounded-md p-1 hover:bg-black/10 ${isDarkNote ? 'text-white/85' : 'text-neutral-700'}`}
           >
-            <Minimize2 className="h-3 w-3" />
+            <Minimize2 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onDelete}
-            title="Delete Sticky Note"
-            className="rounded p-0.5 text-rose-600 hover:bg-black/10"
+            title="Delete Note"
+            className="cursor-pointer rounded-md p-1 text-rose-600 hover:bg-black/10"
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -623,13 +644,28 @@ function StickyNoteNode({
         dir="auto"
         value={item.text}
         onChange={(e) => onUpdate({ text: e.target.value })}
-        placeholder="Quick revision note..."
-        className={`flex-1 resize-none bg-transparent p-2.5 text-[12px] leading-relaxed outline-none ${
+        placeholder="Write a quick note..."
+        className={`min-h-0 flex-1 resize-none bg-transparent px-3.5 pb-4 pt-1 text-[13.5px] font-medium leading-relaxed outline-none ${
           isDarkNote
             ? 'text-zinc-100 placeholder:text-zinc-400'
-            : 'text-neutral-900 placeholder:text-neutral-600/70'
+            : 'text-neutral-900 placeholder:text-neutral-600/60'
         }`}
       />
+
+      {/* Smooth Bottom-Right Corner Resize Handle */}
+      <div
+        onPointerDown={startDrag('resize')}
+        onPointerMove={onMove}
+        onPointerUp={() => (dragRef.current = null)}
+        title="Drag to resize note"
+        className="absolute bottom-0 right-0 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 opacity-40 transition-opacity hover:opacity-100"
+      >
+        <span
+          className={`h-2.5 w-2.5 rounded-br-sm border-b-2 border-r-2 ${
+            isDarkNote ? 'border-white/70' : 'border-neutral-700/70'
+          }`}
+        />
+      </div>
     </div>
   )
 }
@@ -662,6 +698,8 @@ function ImageNode({
   onDelete: () => void
 }) {
   const [selected, setSelected] = useState(false)
+  const [ghostPos, setGhostPos] = useState<{ left: number; top: number } | null>(null)
+  const nodeRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
     mode: 'move' | ResizeCorner
     sx: number
@@ -670,15 +708,43 @@ function ImageNode({
     oy: number
     ow: number
     oh: number
+    grabOffsetX: number
+    grabOffsetY: number
     moved: boolean
   } | null>(null)
 
   const url = buildAssetUrl(relDir, notebookId, 'assets', item.assetFileName)
 
+  // Auto-deselect whenever user starts writing, selects a non-lasso tool, presses Escape, or clicks outside!
+  useEffect(() => {
+    if (!selected) return
+    const onDeselect = () => setSelected(false)
+    const onWindowDown = (e: PointerEvent) => {
+      if (nodeRef.current && !nodeRef.current.contains(e.target as Node)) {
+        setSelected(false)
+      }
+    }
+    window.addEventListener('notify:deselect-objects', onDeselect)
+    window.addEventListener('pointerdown', onWindowDown, true)
+    return () => {
+      window.removeEventListener('notify:deselect-objects', onDeselect)
+      window.removeEventListener('pointerdown', onWindowDown, true)
+    }
+  }, [selected])
+
+  const selectThisImage = () => {
+    setSelected(true)
+    // Shift dock cleanly to Lasso when selecting an image so user can freely edit/undo/switch back to Pen!
+    if (useToolStore.getState().activeTool !== 'lasso') {
+      useToolStore.getState().setActiveToolSilent('lasso')
+    }
+  }
+
   const startDrag = (mode: 'move' | ResizeCorner) => (e: React.PointerEvent) => {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
-    setSelected(true)
+    selectThisImage()
+    const rect = nodeRef.current?.getBoundingClientRect()
     dragRef.current = {
       mode,
       sx: e.clientX,
@@ -687,172 +753,232 @@ function ImageNode({
       oy: item.y,
       ow: item.w,
       oh: item.h,
+      grabOffsetX: rect ? e.clientX - rect.left : (item.w * zoom) / 2,
+      grabOffsetY: rect ? e.clientY - rect.top : (item.h * zoom) / 2,
       moved: false
     }
   }
 
+  const wPx = item.w * zoom
+  const hPx = item.h * zoom
+
   return (
-    <div
-      style={{
-        left: item.x * zoom,
-        top: item.y * zoom,
-        width: item.w * zoom,
-        height: item.h * zoom,
-        zIndex: selected ? 40 : item.zIndex
-      }}
-      onPointerDown={startDrag('move')}
-      onPointerMove={(e) => {
-        const d = dragRef.current
-        if (!d) return
-        e.stopPropagation()
-        const dx = (e.clientX - d.sx) / zoom
-        const dy = (e.clientY - d.sy) / zoom
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) d.moved = true
+    <>
+      <div
+        ref={nodeRef}
+        style={{
+          left: item.x * zoom,
+          top: item.y * zoom,
+          width: wPx,
+          height: hPx,
+          zIndex: selected ? 45 : item.zIndex,
+          opacity: ghostPos ? 0.18 : 1
+        }}
+        onPointerDown={startDrag('move')}
+        onPointerMove={(e) => {
+          const d = dragRef.current
+          if (!d) return
+          e.stopPropagation()
+          const dxPx = e.clientX - d.sx
+          const dyPx = e.clientY - d.sy
+          if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) d.moved = true
 
-        if (d.mode === 'move') {
-          onUpdate({
-            x: Math.round(d.ox + dx),
-            y: Math.round(d.oy + dy)
-          })
-          return
-        }
+          if (d.mode === 'move') {
+            if (d.moved) {
+              // Lift image into top-level fixed portal ABOVE all pages — never clipped, floats upward smoothly!
+              setGhostPos({
+                left: e.clientX - d.grabOffsetX,
+                top: e.clientY - d.grabOffsetY
+              })
+            }
+            return
+          }
 
-        const ratio = d.ow / Math.max(1, d.oh)
-        const free = e.shiftKey
-        let nextX = d.ox
-        let nextY = d.oy
-        let nextW = d.ow
-        let nextH = d.oh
+          const dx = dxPx / zoom
+          const dy = dyPx / zoom
+          const ratio = d.ow / Math.max(1, d.oh)
+          const free = e.shiftKey
+          let nextX = d.ox
+          let nextY = d.oy
+          let nextW = d.ow
+          let nextH = d.oh
 
-        if (d.mode === 'se') {
-          nextW = Math.max(48, Math.round(d.ow + dx))
-          nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
-        } else if (d.mode === 'sw') {
-          nextW = Math.max(48, Math.round(d.ow - dx))
-          nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
-          nextX = Math.round(d.ox + (d.ow - nextW))
-        } else if (d.mode === 'ne') {
-          nextW = Math.max(48, Math.round(d.ow + dx))
-          nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
-          nextY = Math.round(d.oy + (d.oh - nextH))
-        } else if (d.mode === 'nw') {
-          nextW = Math.max(48, Math.round(d.ow - dx))
-          nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
-          nextX = Math.round(d.ox + (d.ow - nextW))
-          nextY = Math.round(d.oy + (d.oh - nextH))
-        }
+          if (d.mode === 'se') {
+            nextW = Math.max(48, Math.round(d.ow + dx))
+            nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
+          } else if (d.mode === 'sw') {
+            nextW = Math.max(48, Math.round(d.ow - dx))
+            nextH = free ? Math.max(36, Math.round(d.oh + dy)) : Math.max(36, Math.round(nextW / ratio))
+            nextX = Math.round(d.ox + (d.ow - nextW))
+          } else if (d.mode === 'ne') {
+            nextW = Math.max(48, Math.round(d.ow + dx))
+            nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
+            nextY = Math.round(d.oy + (d.oh - nextH))
+          } else if (d.mode === 'nw') {
+            nextW = Math.max(48, Math.round(d.ow - dx))
+            nextH = free ? Math.max(36, Math.round(d.oh - dy)) : Math.max(36, Math.round(nextW / ratio))
+            nextX = Math.round(d.ox + (d.ow - nextW))
+            nextY = Math.round(d.oy + (d.oh - nextH))
+          }
 
-        onUpdate({ x: nextX, y: nextY, w: nextW, h: nextH })
-      }}
-      onPointerUp={(e) => {
-        const d = dragRef.current
-        dragRef.current = null
-        if (!d || d.mode !== 'move' || !d.moved) return
+          onUpdate({ x: nextX, y: nextY, w: nextW, h: nextH })
+        }}
+        onPointerUp={(e) => {
+          const d = dragRef.current
+          dragRef.current = null
+          setGhostPos(null)
+          if (!d || d.mode !== 'move' || !d.moved) return
 
-        // Freehand cross-page transfer: check if released over another page!
-        const stack = document.elementsFromPoint(e.clientX, e.clientY)
-        const pageEl = stack.find((el) => el instanceof HTMLElement && el.dataset.pageId) as
-          | HTMLElement
-          | undefined
-        const targetPageId = pageEl?.dataset.pageId
-        if (pageEl && targetPageId && targetPageId !== pageId) {
-          const rect = pageEl.getBoundingClientRect()
-          const dropX = Math.max(8, Math.round((e.clientX - rect.left) / zoom - item.w / 2))
-          const dropY = Math.max(8, Math.round((e.clientY - rect.top) / zoom - item.h / 2))
-          onTransferToPage(targetPageId, dropX, dropY)
-        }
-      }}
-      onClick={(e) => {
-        e.stopPropagation()
-        setSelected(true)
-      }}
-      className={`pointer-events-auto absolute cursor-move select-none ${
-        selected ? 'ring-2 ring-[var(--accent)]' : 'hover:ring-1 hover:ring-[var(--accent)]/60'
-      }`}
-    >
-      <img
-        src={url}
-        alt="Embedded diagram"
-        draggable={false}
-        style={{ opacity: item.opacity, borderRadius: item.borderRadius }}
-        className="h-full w-full object-contain"
-      />
+          // Exact visual drop top-left in viewport coords (NEVER shifted or auto-centered!)
+          const dropLeftPx = e.clientX - d.grabOffsetX
+          const dropTopPx = e.clientY - d.grabOffsetY
 
-      {selected && (
-        <>
-          {/* Screenshot-Exact Floating Action Pill: Cut | Copy | Duplicate | Delete */}
+          const stack = document.elementsFromPoint(e.clientX, e.clientY)
+          const pageEl = stack.find((el) => el instanceof HTMLElement && el.dataset.pageId) as
+            | HTMLElement
+            | undefined
+          const targetPageId = pageEl?.dataset.pageId
+
+          if (pageEl && targetPageId && targetPageId !== pageId) {
+            const rect = pageEl.getBoundingClientRect()
+            const exactX = Math.round((dropLeftPx - rect.left) / zoom)
+            const exactY = Math.round((dropTopPx - rect.top) / zoom)
+            onTransferToPage(targetPageId, exactX, exactY)
+          } else {
+            onUpdate({
+              x: Math.round(d.ox + (e.clientX - d.sx) / zoom),
+              y: Math.round(d.oy + (e.clientY - d.sy) / zoom)
+            })
+          }
+        }}
+        onPointerCancel={() => {
+          dragRef.current = null
+          setGhostPos(null)
+        }}
+        onClick={(e) => {
+          e.stopPropagation()
+          selectThisImage()
+        }}
+        className={`pointer-events-auto absolute cursor-move select-none ${
+          selected && !ghostPos
+            ? 'ring-2 ring-[var(--accent)]'
+            : !ghostPos
+              ? 'hover:ring-1 hover:ring-[var(--accent)]/60'
+              : ''
+        }`}
+      >
+        <img
+          src={url}
+          alt="Embedded diagram"
+          draggable={false}
+          style={{ opacity: item.opacity, borderRadius: item.borderRadius }}
+          className="h-full w-full object-contain"
+        />
+
+        {selected && !ghostPos && (
+          <>
+            {/* Screenshot-Exact Floating Action Pill: Cut | Copy | Duplicate | Delete */}
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="notify-material absolute -top-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl px-2 py-1.5"
+            >
+              <button
+                type="button"
+                title="Cut Image"
+                onClick={() => {
+                  const { id: _id, ...rest } = item
+                  setCopiedImage(rest)
+                  onDelete()
+                  toast.success('Image cut (Ctrl+V to paste)')
+                }}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Scissors className="h-4 w-4" strokeWidth={1.9} />
+              </button>
+
+              <button
+                type="button"
+                title="Copy Image"
+                onClick={() => {
+                  const { id: _id, ...rest } = item
+                  setCopiedImage(rest)
+                  toast.success('Image copied (Ctrl+V to paste)')
+                }}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-4 w-4" strokeWidth={1.9} />
+              </button>
+
+              <button
+                type="button"
+                title="Duplicate Image"
+                onClick={onDuplicate}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <CopyPlus className="h-4 w-4" strokeWidth={1.9} />
+              </button>
+
+              <span className="mx-0.5 h-4 w-px bg-[var(--border-strong)]" />
+
+              <button
+                type="button"
+                title="Delete Image"
+                onClick={onDelete}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-rose-500 transition-colors hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.9} />
+              </button>
+            </div>
+
+            {/* 4-Corner Smooth Resize Handles */}
+            <div
+              onPointerDown={startDrag('nw')}
+              className="absolute -left-2 -top-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
+            />
+            <div
+              onPointerDown={startDrag('ne')}
+              className="absolute -right-2 -top-2 h-4 w-4 cursor-nesw-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
+            />
+            <div
+              onPointerDown={startDrag('sw')}
+              className="absolute -bottom-2 -left-2 h-4 w-4 cursor-nesw-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
+            />
+            <div
+              onPointerDown={startDrag('se')}
+              className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
+            />
+          </>
+        )}
+      </div>
+
+      {/* Lifted Fixed-Position Portal Ghost — floats ABOVE ALL PAGES when dragging! */}
+      {ghostPos &&
+        createPortal(
           <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="notify-material absolute -top-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl px-2 py-1.5"
+            style={{
+              position: 'fixed',
+              left: ghostPos.left,
+              top: ghostPos.top,
+              width: wPx,
+              height: hPx,
+              zIndex: 9999,
+              transform: 'scale(1.02) translateY(-4px)',
+              pointerEvents: 'none',
+              borderRadius: item.borderRadius,
+              boxShadow: '0 24px 48px -12px rgba(0,0,0,0.42), 0 0 0 2px var(--accent)'
+            }}
           >
-            <button
-              type="button"
-              title="Cut Image"
-              onClick={() => {
-                const { id: _id, ...rest } = item
-                setCopiedImage(rest)
-                onDelete()
-                toast.success('Image cut to clipboard (Ctrl+V to paste)')
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              <Scissors className="h-4 w-4" strokeWidth={1.9} />
-            </button>
-
-            <button
-              type="button"
-              title="Copy Image"
-              onClick={() => {
-                const { id: _id, ...rest } = item
-                setCopiedImage(rest)
-                toast.success('Image copied (Ctrl+V to paste on any page)')
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              <Copy className="h-4 w-4" strokeWidth={1.9} />
-            </button>
-
-            <button
-              type="button"
-              title="Duplicate Image"
-              onClick={onDuplicate}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
-            >
-              <CopyPlus className="h-4 w-4" strokeWidth={1.9} />
-            </button>
-
-            <span className="mx-0.5 h-4 w-px bg-[var(--border-strong)]" />
-
-            <button
-              type="button"
-              title="Delete Image"
-              onClick={onDelete}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 transition-colors hover:bg-rose-500/15"
-            >
-              <Trash2 className="h-4 w-4" strokeWidth={1.9} />
-            </button>
-          </div>
-
-          {/* 4-Corner Smooth Resize Handles */}
-          <div
-            onPointerDown={startDrag('nw')}
-            className="absolute -left-1.5 -top-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
-          />
-          <div
-            onPointerDown={startDrag('ne')}
-            className="absolute -right-1.5 -top-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
-          />
-          <div
-            onPointerDown={startDrag('sw')}
-            className="absolute -bottom-1.5 -left-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
-          />
-          <div
-            onPointerDown={startDrag('se')}
-            className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-sm"
-          />
-        </>
-      )}
-    </div>
+            <img
+              src={url}
+              alt=""
+              draggable={false}
+              style={{ opacity: item.opacity, borderRadius: item.borderRadius }}
+              className="h-full w-full object-contain"
+            />
+          </div>,
+          document.body
+        )}
+    </>
   )
 }
 

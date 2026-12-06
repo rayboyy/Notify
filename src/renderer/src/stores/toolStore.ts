@@ -93,6 +93,7 @@ interface ToolState {
   toolbarDock: 'top' | 'bottom'
   toolbarCollapsed: boolean
 
+  setActiveToolSilent: (tool: ActiveToolId) => void
   selectTool: (tool: ActiveToolId) => void
   setOpenFlyout: (flyout: ToolbarFlyoutId) => void
   setPenStyle: (style: PenStyleId) => void
@@ -149,10 +150,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
   activeTool: 'pen',
   openFlyout: null,
 
-  penStyle: 'fountain',
-  penSize: 3.2,
+  penStyle: 'ballpoint',
+  penSize: 2.8,
   penOpacity: 1,
-  penSmoothing: 0.58,
+  penSmoothing: 0.45,
   penPressure: true,
   penDash: 'solid',
   holdToShape: true,
@@ -206,6 +207,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
   stylusOnly: false,
   toolbarDock: 'top',
   toolbarCollapsed: false,
+
+  setActiveToolSilent: (tool) => {
+    set({ activeTool: tool, openFlyout: null })
+  },
 
   selectTool: (tool) => {
     const { activeTool, openFlyout } = get()
