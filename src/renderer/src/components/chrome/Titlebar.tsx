@@ -4,10 +4,12 @@ import { Popover } from 'radix-ui'
 import {
   Check,
   FolderOpen,
+  Keyboard,
   Maximize2,
   Minimize2,
   Minus,
   Palette,
+  Settings,
   Square,
   Copy,
   X
@@ -17,6 +19,7 @@ import { ACCENT_META, THEME_META } from '@shared/settingsSchema'
 import type { WindowState } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { SPRING_SNAPPY, TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { PomodoroPopover } from './PomodoroPopover'
 
 export function NotifyLogo({ size = 18 }: { size?: number }) {
   return (
@@ -49,7 +52,13 @@ export function NotifyLogo({ size = 18 }: { size?: number }) {
   )
 }
 
-export function Titlebar() {
+export function Titlebar({
+  onOpenSettings,
+  onOpenShortcuts
+}: {
+  onOpenSettings: () => void
+  onOpenShortcuts: () => void
+}) {
   const { settings, setTheme, setAccent, setMica, setReduceAnimations } = useSettingsStore()
   const [winState, setWinState] = useState<WindowState>({
     isMaximized: false,
@@ -107,8 +116,30 @@ export function Titlebar() {
         )}
       </div>
 
-      {/* Right: Quick Appearance Switcher + Native Windows Controls */}
+      {/* Right: Focus Timer + Shortcuts + Settings + Theme + Native Windows Controls */}
       <div className="app-no-drag flex h-full items-center">
+        <PomodoroPopover />
+
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          title="Keyboard Shortcuts (Ctrl+/)"
+          aria-label="Keyboard Shortcuts"
+          className="mr-0.5 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          title="Settings (Ctrl+,)"
+          aria-label="Open Settings"
+          className="mr-1 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+
         <Popover.Root open={appearanceOpen} onOpenChange={setAppearanceOpen}>
           <Popover.Trigger asChild>
             <button

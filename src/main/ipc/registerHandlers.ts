@@ -15,6 +15,12 @@ import { VaultService, type MoveItemRef } from '../storage/vaultService'
 import { AnnotationService } from '../storage/annotationService'
 import { VaultWatcher } from '../storage/watcher'
 import { resolveInsideVault } from '../storage/paths'
+import { exportAnnotatedPdf } from '../export/pdfExporter'
+import {
+  exportFullVaultBackup,
+  exportNotebookArchive,
+  importNotebookArchive
+} from '../export/archiveService'
 
 const NonEmptyString = z.string().min(1)
 const RelPathSchema = z.string().default('')
@@ -390,4 +396,95 @@ export function registerIpcHandlers(): void {
       )
     }
   )
+
+  // Export, Archive, Vault Backup & Native Windows Print
+  ipcMain.handle('export:pdf', async (_e, rawOpts: unknown) => {
+    const { vault, annotations } = requireVault()
+    const opts = z
+      .object({
+        relDir: z.string(),
+        notebookId: z.string().min(1),
+        defaultFileName: z.string().min(1),
+        rangeMode: z.enum(['all', 'current', 'bookmarked', 'annotated', 'custom']),
+        currentPageIndex: z.number().int().min(0).optional(),
+        customRange: z.string().optional()
+      })
+      .parse(rawOpts)
+
+    const win = getMainWindow()
+    const saveRes = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Export Annotated PDF',
+      defaultPath: join(app.getPath('documents'), `${opts.defaultFileName} (Annotated).pdf`),
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+    })
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { ok: false, canceled: true }
+    }
+
+    return exportAnnotatedPdf(vault, annotations, {
+      relDir: opts.relDir,
+      notebookId: opts.notebookId,
+      destFilePath: saveRes.filePath,
+      rangeMode: opts.rangeMode,
+      currentPageIndex: opts.currentPageIndex,
+      customRange: opts.customRange
+    })
+  })
+
+  ipcMain.handle(
+    'export:archive',
+    async (_e, relDir: unknown, notebookId: unknown, defaultFileName: unknown) => {
+      const { vault } = requireVault()
+      const win = getMainWindow()
+      const saveRes = await dialog.showSaveDialog(win ?? undefined!, {
+        title: 'Export Editable Notify Archive',
+        defaultPath: join(app.getPath('documents'), `${NonEmptyString.parse(defaultFileName)}.notify.zip`),
+        filters: [{ name: 'Notify Archive', extensions: ['zip'] }]
+      })
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { ok: false, canceled: true }
+      }
+      return exportNotebookArchive(
+        vault,
+        RelPathSchema.parse(relDir),
+        NonEmptyString.parse(notebookId),
+        saveRes.filePath
+      )
+    }
+  )
+
+  ipcMain.handle('export:import-archive', async (_e, destRelDir: unknown) => {
+    const { vault } = requireVault()
+    const win = getMainWindow()
+    const openRes = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Import Editable Notify Archive (.notify.zip)',
+      filters: [{ name: 'Notify Archive', extensions: ['zip'] }],
+      properties: ['openFile']
+    })
+    if (openRes.canceled || openRes.filePaths.length === 0) {
+      return { ok: false, canceled: true }
+    }
+    return importNotebookArchive(vault, RelPathSchema.parse(destRelDir), openRes.filePaths[0])
+  })
+
+  ipcMain.handle('export:backup-vault', async () => {
+    const { vault } = requireVault()
+    const win = getMainWindow()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const saveRes = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Backup Entire Notify Vault',
+      defaultPath: join(app.getPath('documents'), `Notify-Vault-Backup-${stamp}.zip`),
+      filters: [{ name: 'ZIP Backup', extensions: ['zip'] }]
+    })
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { ok: false, canceled: true }
+    }
+    return exportFullVaultBackup(vault.vaultRoot, saveRes.filePath)
+  })
+
+  ipcMain.handle('export:print-window', async () => {
+    const win = getMainWindow()
+    if (!win) return
+    win.webContents.print({ silent: false, printBackground: true })
+  })
 }

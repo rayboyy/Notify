@@ -180,4 +180,24 @@ export interface NotifyAPI {
       webpBytes: Uint8Array
     ) => Promise<void>
   }
+  export: {
+    pdf: (options: {
+      relDir: string
+      notebookId: string
+      defaultFileName: string
+      rangeMode: 'all' | 'current' | 'bookmarked' | 'annotated' | 'custom'
+      currentPageIndex?: number
+      customRange?: string
+    }) => Promise<{ ok: boolean; canceled?: boolean; exportedPages?: number; filePath?: string; error?: string }>
+    archive: (
+      relDir: string,
+      notebookId: string,
+      defaultFileName: string
+    ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>
+    importArchive: (
+      destRelDir: string
+    ) => Promise<{ ok: boolean; canceled?: boolean; title?: string; error?: string }>
+    backupVault: () => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>
+    printWindow: () => Promise<void>
+  }
 }

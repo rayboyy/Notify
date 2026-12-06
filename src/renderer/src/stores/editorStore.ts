@@ -4,6 +4,7 @@ import type { LibraryNotebookEntry } from '@shared/types'
 import type { NotebookManifest, PageRef, PaperTemplate, RevisionFlag } from '@shared/schemas'
 import { pdfCache, type PdfOutlineItem } from '@renderer/lib/pdfCache'
 import { useAnnotationStore } from './annotationStore'
+import { useTabsStore } from './tabsStore'
 
 export type ReadingLayoutMode = 'vertical' | 'horizontal' | 'spread'
 export type PdfEyeCareFilter = 'original' | 'smart-dark' | 'sepia' | 'comfort'
@@ -99,6 +100,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       )
 
       useAnnotationStore.getState().bindDocument(entry.relDir, entry.id)
+      useTabsStore.getState().addOrFocusTab(entry)
 
       set({
         activeDoc: { entry, manifest: freshManifest, pdfRelPath },

@@ -4,6 +4,7 @@ import { Popover } from 'radix-ui'
 import {
   BookOpen,
   Columns2,
+  Download,
   Eye,
   FilePlus2,
   Hand,
@@ -13,6 +14,7 @@ import {
   PanelLeft,
   Plus,
   Rows3,
+  Search,
   Square,
   Star
 } from 'lucide-react'
@@ -38,7 +40,13 @@ const LAYOUT_OPTIONS: Array<{ id: ReadingLayoutMode; label: string; Icon: typeof
   { id: 'spread', label: 'Two-Page Book Spread', Icon: Columns2 }
 ]
 
-export function EditorTopBar() {
+export function EditorTopBar({
+  onToggleSearch,
+  onOpenExport
+}: {
+  onToggleSearch: () => void
+  onOpenExport: () => void
+}) {
   const {
     activeDoc,
     currentPageIndex,
@@ -210,8 +218,27 @@ export function EditorTopBar() {
         </button>
       </div>
 
-      {/* Right: PDF Eye-Care Mode + Add Page Template Popover */}
+      {/* Right: Search + Export + PDF Eye-Care Mode + Add Page Template Popover */}
       <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onToggleSearch}
+          title="Search in PDF & Notes (Ctrl+F)"
+          aria-label="Search document"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Search className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenExport}
+          title="Export Annotated PDF, Archive or Print"
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+        >
+          <Download className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} />
+          <span className="hidden lg:inline">Export</span>
+        </button>
         {manifest.kind === 'pdf' && (
           <Popover.Root open={filterOpen} onOpenChange={setFilterOpen}>
             <Popover.Trigger asChild>

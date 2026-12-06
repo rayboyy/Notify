@@ -106,6 +106,14 @@ const notifyAPI: NotifyAPI = {
       pageId: string,
       webpBytes: Uint8Array
     ) => ipcRenderer.invoke('annotations:save-ink-cache', relDir, notebookId, pageId, webpBytes)
+  },
+  export: {
+    pdf: (options) => ipcRenderer.invoke('export:pdf', options),
+    archive: (relDir, notebookId, defaultFileName) =>
+      ipcRenderer.invoke('export:archive', relDir, notebookId, defaultFileName),
+    importArchive: (destRelDir) => ipcRenderer.invoke('export:import-archive', destRelDir),
+    backupVault: () => ipcRenderer.invoke('export:backup-vault'),
+    printWindow: () => ipcRenderer.invoke('export:print-window')
   }
 }
 
