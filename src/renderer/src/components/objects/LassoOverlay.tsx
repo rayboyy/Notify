@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ArrowDownRight, Camera, Copy, Palette, Trash2, X } from 'lucide-react'
+import { ArrowDownRight, Camera, Copy, Palette, ScanText, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Shape, Stroke } from '@shared/schemas'
 import { drawStrokeOnContext } from '@renderer/lib/inkEngine'
@@ -22,6 +22,7 @@ interface LassoOverlayProps {
   onRecolor: (target: 'pen' | 'highlighter' | 'shape', hex: string) => void
   onDuplicate: () => void
   onCopyVector: () => void
+  onRecognizeOcr: () => void
   onTransferNextPage: () => void
   onDelete: () => void
   onClear: () => void
@@ -40,6 +41,7 @@ export function LassoOverlay({
   onRecolor,
   onDuplicate,
   onCopyVector,
+  onRecognizeOcr,
   onTransferNextPage,
   onDelete,
   onClear
@@ -179,6 +181,16 @@ export function LassoOverlay({
 
         <span className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
 
+        {hasPen && (
+          <button
+            type="button"
+            onClick={onRecognizeOcr}
+            title="Convert Handwriting to Text (Offline OCR)"
+            className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+          >
+            <ScanText className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void handleCopyAsImage()}

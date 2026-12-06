@@ -10,6 +10,7 @@ export type ActiveToolId =
   | 'line'
   | 'shape'
   | 'lasso'
+  | 'text'
   | 'laser'
   | 'pan'
 

@@ -6,6 +6,7 @@ import { pdfCache } from '@renderer/lib/pdfCache'
 import { renderPaperTemplate } from '@renderer/lib/templates'
 import { useEditorStore, type PdfEyeCareFilter } from '@renderer/stores/editorStore'
 import { InkLayer } from './InkLayer'
+import { ObjectsLayer } from '@renderer/components/objects/ObjectsLayer'
 import { RulerOverlay } from '@renderer/components/tools/RulerOverlay'
 import { ProtractorOverlay } from '@renderer/components/tools/ProtractorOverlay'
 import { LaserOverlay } from '@renderer/components/tools/LaserOverlay'
@@ -75,6 +76,7 @@ export function VirtualPage({
   const pageContainerRef = useRef<HTMLDivElement | null>(null)
   const [rendering, setRendering] = useState(page.kind === 'pdf')
   const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
+  const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
 
   const handleCopyPageAsImage = async () => {
     try {
@@ -287,7 +289,17 @@ export function VirtualPage({
           }
         />
 
-        {/* Layer 4: Precision Tools (Ruler, Protractor, Laser Pointer) on active page */}
+        {/* Layer 4: Rich Interactive Objects (Text, Math, Sticky, Images, Voice Notes) */}
+        {activeEntry && (
+          <ObjectsLayer
+            pageId={page.id}
+            relDir={activeEntry.relDir}
+            notebookId={activeEntry.id}
+            zoom={zoom}
+          />
+        )}
+
+        {/* Layer 4b: Precision Tools (Ruler, Protractor, Laser Pointer) on active page */}
         {isCurrentPage && (
           <>
             <RulerOverlay zoom={zoom} />

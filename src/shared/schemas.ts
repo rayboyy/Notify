@@ -114,17 +114,80 @@ export const ShapeSchema = z.object({
   zIndex: z.number().int()
 })
 
+export const TextBoxItemSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  w: z.number().min(80).default(240),
+  h: z.number().min(36).default(64),
+  text: z.string().default(''),
+  fontFamily: z.string().default('"Plus Jakarta Sans Variable", sans-serif'),
+  fontSize: z.number().min(10).max(72).default(15),
+  bold: z.boolean().default(false),
+  italic: z.boolean().default(false),
+  underline: z.boolean().default(false),
+  align: z.enum(['left', 'center', 'right']).default('left'),
+  color: z.string().default('#f4f4f6'),
+  bgColor: z.string().default('transparent'),
+  zIndex: z.number().int().default(10)
+})
+
+export const MathBoxItemSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  latex: z.string().default('\\ce{2H2 + O2 -> 2H2O}'),
+  fontSize: z.number().min(12).max(48).default(20),
+  color: z.string().default('#f4f4f6'),
+  displayMode: z.boolean().default(true),
+  zIndex: z.number().int().default(12)
+})
+
+export const StickyNoteItemSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  w: z.number().min(140).default(200),
+  h: z.number().min(100).default(150),
+  text: z.string().default(''),
+  color: z.string().default('#fef08a'),
+  collapsed: z.boolean().default(false),
+  zIndex: z.number().int().default(15)
+})
+
+export const ImageItemSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  w: z.number().min(32).default(260),
+  h: z.number().min(32).default(180),
+  assetFileName: z.string(),
+  opacity: z.number().min(0.1).max(1).default(1),
+  borderRadius: z.number().min(0).max(32).default(6),
+  zIndex: z.number().int().default(8)
+})
+
+export const AudioPinItemSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  audioFileName: z.string(),
+  label: z.string().default('Voice Note'),
+  durationSec: z.number().min(0).default(0),
+  createdAt: z.string()
+})
+
 export const PageAnnotationDataSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   pageId: z.string(),
   updatedAt: z.string(),
   strokes: z.array(StrokeSchema).default([]),
   shapes: z.array(ShapeSchema).default([]),
-  textBoxes: z.array(z.record(z.string(), z.unknown())).default([]),
-  mathBoxes: z.array(z.record(z.string(), z.unknown())).default([]),
-  stickyNotes: z.array(z.record(z.string(), z.unknown())).default([]),
-  images: z.array(z.record(z.string(), z.unknown())).default([]),
-  audioPins: z.array(z.record(z.string(), z.unknown())).default([])
+  textBoxes: z.array(TextBoxItemSchema).default([]),
+  mathBoxes: z.array(MathBoxItemSchema).default([]),
+  stickyNotes: z.array(StickyNoteItemSchema).default([]),
+  images: z.array(ImageItemSchema).default([]),
+  audioPins: z.array(AudioPinItemSchema).default([])
 })
 
 export const NotebookManifestSchema = z.object({
@@ -190,6 +253,11 @@ export type PageRef = z.infer<typeof PageRefSchema>
 export type InkPoint = z.infer<typeof InkPointSchema>
 export type Stroke = z.infer<typeof StrokeSchema>
 export type Shape = z.infer<typeof ShapeSchema>
+export type TextBoxItem = z.infer<typeof TextBoxItemSchema>
+export type MathBoxItem = z.infer<typeof MathBoxItemSchema>
+export type StickyNoteItem = z.infer<typeof StickyNoteItemSchema>
+export type ImageItem = z.infer<typeof ImageItemSchema>
+export type AudioPinItem = z.infer<typeof AudioPinItemSchema>
 export type PageAnnotationData = z.infer<typeof PageAnnotationDataSchema>
 export type NotebookManifest = z.infer<typeof NotebookManifestSchema>
 export type FolderMeta = z.infer<typeof FolderMetaSchema>

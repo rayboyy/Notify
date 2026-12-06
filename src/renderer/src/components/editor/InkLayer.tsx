@@ -20,6 +20,7 @@ import {
 import { useToolStore } from '@renderer/stores/toolStore'
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useEditorStore } from '@renderer/stores/editorStore'
+import { recognizeHandwrittenStrokes } from '@renderer/lib/ocrService'
 import { LassoOverlay, type LassoSelection } from '@renderer/components/objects/LassoOverlay'
 
 interface InkLayerProps {
@@ -379,7 +380,7 @@ export function InkLayer({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
-    if (toolState.activeTool === 'pan' || toolState.activeTool === 'laser') return
+    if (toolState.activeTool === 'pan' || toolState.activeTool === 'laser' || toolState.activeTool === 'text') return
     if (e.button !== 0 && e.button !== 5) return
     if (toolState.stylusOnly && e.pointerType === 'touch') return
 
@@ -791,6 +792,45 @@ export function InkLayer({
     toast.success(`Transferred selection to Page ${pageIndex + 2}`)
   }
 
+  const handleRecognizeOcr = async () => {
+    if (!selection || !pageData) return
+    const selectedStrokes = pageData.strokes.filter((s) => selection.strokeIds.includes(s.id))
+    const toastId = toast.loading('Recognizing handwriting offline...')
+    try {
+      const text = await recognizeHandwrittenStrokes(selectedStrokes, selection.bbox)
+      if (!text) {
+        toast.info('No readable text detected in selection', { id: toastId })
+        return
+      }
+      mutatePage(pageId, (prev) => ({
+        ...prev,
+        textBoxes: [
+          ...prev.textBoxes,
+          {
+            id: makeId('tb'),
+            x: Math.round(selection.bbox[0]),
+            y: Math.round(selection.bbox[3] + 12),
+            w: Math.max(200, Math.round(selection.bbox[2] - selection.bbox[0])),
+            h: 56,
+            text,
+            fontFamily: '"Plus Jakarta Sans Variable", sans-serif',
+            fontSize: 15,
+            bold: false,
+            italic: false,
+            underline: false,
+            align: 'left',
+            color: isDarkPaper ? '#f4f4f6' : '#18181b',
+            bgColor: isDarkPaper ? 'rgba(20,20,28,0.85)' : 'rgba(255,255,255,0.9)',
+            zIndex: 12
+          }
+        ]
+      }))
+      toast.success('Converted handwriting to Text Box', { id: toastId, description: text.slice(0, 60) })
+    } catch {
+      toast.error('Offline OCR failed', { id: toastId })
+    }
+  }
+
   const handleDeleteSelection = () => {
     if (!selection || !pageData) return
     replacePageElements(
@@ -801,7 +841,7 @@ export function InkLayer({
     setSelection(null)
   }
 
-  const isPassThrough = activeTool === 'pan' || activeTool === 'laser'
+  const isPassThrough = activeTool === 'pan' || activeTool === 'laser' || activeTool === 'text'
 
   return (
     <div
@@ -856,6 +896,7 @@ export function InkLayer({
           onRecolor={handleRecolorSelection}
           onDuplicate={handleDuplicateSelection}
           onCopyVector={handleCopySelectionVector}
+          onRecognizeOcr={() => void handleRecognizeOcr()}
           onTransferNextPage={() => void handleTransferNextPage()}
           onDelete={handleDeleteSelection}
           onClear={() => setSelection(null)}

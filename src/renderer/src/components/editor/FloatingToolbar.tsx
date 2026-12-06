@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowDownToLine,
@@ -9,7 +9,9 @@ import {
   Eraser,
   Hand,
   Highlighter,
+  ImagePlus,
   Lasso,
+  Mic,
   Minus,
   MoreHorizontal,
   PenTool,
@@ -19,8 +21,12 @@ import {
   Ruler,
   Shapes,
   ShieldCheck,
+  Sigma,
   Sparkles,
+  Square,
+  StickyNote,
   Trash2,
+  Type,
   Undo2,
   X
 } from 'lucide-react'
@@ -103,12 +109,224 @@ export function FloatingToolbar() {
   const undo = useAnnotationStore((s) => s.undo)
   const redo = useAnnotationStore((s) => s.redo)
   const clearPage = useAnnotationStore((s) => s.clearPage)
+  const mutatePage = useAnnotationStore((s) => s.mutatePage)
   const flushAllDirty = useAnnotationStore((s) => s.flushAllDirty)
 
   const activeDoc = useEditorStore((s) => s.activeDoc)
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
 
   const [customHex, setCustomHex] = useState('#c4a7f7')
+  const [recording, setRecording] = useState(false)
+  const [recordSec, setRecordSec] = useState(0)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordChunksRef = useRef<Blob[]>([])
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
+
+  const currentPage = activeDoc?.manifest.pages[currentPageIndex] ?? null
+
+  const insertTextBoxQuick = () => {
+    if (!currentPage) return
+    const isDarkBg =
+      currentPage.kind === 'template' &&
+      (currentPage.paperColor || '#1b1b22').toLowerCase() !== '#ffffff'
+    mutatePage(currentPage.id, (prev) => ({
+      ...prev,
+      textBoxes: [
+        ...prev.textBoxes,
+        {
+          id: `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          x: 72,
+          y: 120 + (prev.textBoxes.length % 5) * 32,
+          w: 250,
+          h: 64,
+          text: '',
+          fontFamily: '"Plus Jakarta Sans Variable", sans-serif',
+          fontSize: 16,
+          bold: false,
+          italic: false,
+          underline: false,
+          align: 'left',
+          color: isDarkBg ? '#f4f4f6' : '#18181b',
+          bgColor: 'transparent',
+          zIndex: 10
+        }
+      ]
+    }))
+    setOpenFlyout(null)
+  }
+
+  const insertMathBoxQuick = () => {
+    if (!currentPage) return
+    const isDarkBg =
+      currentPage.kind === 'template' &&
+      (currentPage.paperColor || '#1b1b22').toLowerCase() !== '#ffffff'
+    mutatePage(currentPage.id, (prev) => ({
+      ...prev,
+      mathBoxes: [
+        ...prev.mathBoxes,
+        {
+          id: `mb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          x: 88,
+          y: 150 + (prev.mathBoxes.length % 4) * 44,
+          latex: '\\ce{Zn(s) + Cu^{2+}(aq) -> Zn^{2+}(aq) + Cu(s)}',
+          fontSize: 18,
+          color: isDarkBg ? '#f4f4f6' : '#18181b',
+          displayMode: true,
+          zIndex: 12
+        }
+      ]
+    }))
+    setOpenFlyout(null)
+    toast.success('Inserted Math & Chemistry equation (click to edit)')
+  }
+
+  const insertStickyQuick = () => {
+    if (!currentPage) return
+    mutatePage(currentPage.id, (prev) => ({
+      ...prev,
+      stickyNotes: [
+        ...prev.stickyNotes,
+        {
+          id: `sn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          x: 340,
+          y: 110 + (prev.stickyNotes.length % 4) * 36,
+          w: 200,
+          h: 150,
+          text: '',
+          color: '#fef08a',
+          collapsed: false,
+          zIndex: 15
+        }
+      ]
+    }))
+    setOpenFlyout(null)
+  }
+
+  const insertImageFile = async (file: File) => {
+    if (!activeDoc || !currentPage) return
+    if (!file.type.startsWith('image/')) {
+      toast.error('Only PNG, JPEG, WebP, or SVG images can be inserted')
+      return
+    }
+    try {
+      const buf = await file.arrayBuffer()
+      if (buf.byteLength === 0) throw new Error('Empty image file')
+      const ext = file.type.split('/')[1]?.replace('svg+xml', 'svg') || 'png'
+      const assetFileName = await window.notifyAPI.annotations.saveAsset(
+        activeDoc.entry.relDir,
+        activeDoc.entry.id,
+        new Uint8Array(buf),
+        ext
+      )
+      mutatePage(currentPage.id, (prev) => ({
+        ...prev,
+        images: [
+          ...prev.images,
+          {
+            id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            x: 110,
+            y: 140,
+            w: 280,
+            h: 190,
+            assetFileName,
+            opacity: 1,
+            borderRadius: 8,
+            zIndex: 8
+          }
+        ]
+      }))
+      toast.success('Image added to page')
+    } catch {
+      toast.error('Could not insert image (file may be unreadable)')
+    }
+  }
+
+  const toggleVoiceRecording = async () => {
+    if (!activeDoc || !currentPage) return
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop()
+      setRecording(false)
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current)
+        recordTimerRef.current = null
+      }
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      recordChunksRef.current = []
+      const startedAt = Date.now()
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordChunksRef.current.push(e.data)
+      }
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        const blob = new Blob(recordChunksRef.current, { type: 'audio/webm' })
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        const audioFileName = await window.notifyAPI.annotations.saveAudio(
+          activeDoc.entry.relDir,
+          activeDoc.entry.id,
+          bytes,
+          'webm'
+        )
+        mutatePage(currentPage.id, (prev) => ({
+          ...prev,
+          audioPins: [
+            ...prev.audioPins,
+            {
+              id: `au_${Date.now().toString(36)}`,
+              x: 42,
+              y: 88 + (prev.audioPins.length % 5) * 34,
+              audioFileName,
+              label: `Voice Note (${durationSec}s)`,
+              durationSec,
+              createdAt: new Date().toISOString()
+            }
+          ]
+        }))
+        toast.success('Voice note pinned to page')
+      }
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setRecordSec(0)
+      setRecording(true)
+      setOpenFlyout(null)
+      recordTimerRef.current = setInterval(() => setRecordSec((s) => s + 1), 1000)
+    } catch {
+      toast.error('Microphone access unavailable')
+    }
+  }
+
+  // Global Ctrl+V Windows Clipboard Image Paste
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (
+        document.activeElement instanceof HTMLInputElement ||
+        document.activeElement instanceof HTMLTextAreaElement
+      ) {
+        return
+      }
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (file) {
+            e.preventDefault()
+            void insertImageFile(file)
+            break
+          }
+        }
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc, currentPageIndex])
 
   // Flush dirty pages on window close
   useEffect(() => {
@@ -145,6 +363,9 @@ export function FloatingToolbar() {
         else if (key === 'l') selectTool('line')
         else if (key === 's') selectTool('shape')
         else if (key === 'a') selectTool('lasso')
+        else if (key === 't') selectTool('text')
+        else if (key === 'm') insertMathBoxQuick()
+        else if (key === 'n') insertStickyQuick()
         else if (key === 'k') selectTool('laser')
         else if (key === 'r') toggleRuler()
         else if (key === 'g') toggleProtractor()
@@ -349,7 +570,31 @@ export function FloatingToolbar() {
           )}
         </button>
 
-        {/* More Precision Tools Menu (Laser, Ruler, Protractor — 100% Free!) */}
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void insertImageFile(f)
+            e.target.value = ''
+          }}
+        />
+
+        {recording && (
+          <button
+            type="button"
+            onClick={() => void toggleVoiceRecording()}
+            className="flex h-8 items-center gap-1.5 rounded-xl bg-rose-500/20 px-2.5 font-mono text-[11px] font-semibold text-rose-400 tabular-nums hover:bg-rose-500/30"
+          >
+            <Square className="h-3 w-3 fill-rose-400" />
+            {String(Math.floor(recordSec / 60)).padStart(2, '0')}:
+            {String(recordSec % 60).padStart(2, '0')}
+          </button>
+        )}
+
+        {/* More Precision Tools Menu (Laser, Ruler, Protractor, Text, Math, Sticky, Image, Audio) */}
         <button
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'more' ? null : 'more')}
@@ -939,6 +1184,72 @@ export function FloatingToolbar() {
                     Protractor (Arc Snap)
                   </span>
                   <kbd className="font-mono text-[10px] text-[var(--text-muted)]">G</kbd>
+                </button>
+
+                <div className="my-1.5 h-px bg-[var(--border-subtle)]" />
+                <p className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Insert on Page
+                </p>
+
+                <button
+                  type="button"
+                  onClick={insertTextBoxQuick}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Type className="h-4 w-4 text-[var(--accent)]" />
+                    Text Box
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">T</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={insertMathBoxQuick}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Sigma className="h-4 w-4 text-[var(--accent)]" />
+                    Math / Chemistry (LaTeX)
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">M</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={insertStickyQuick}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <StickyNote className="h-4 w-4 text-amber-400" />
+                    Sticky Note
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">N</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenFlyout(null)
+                    imageInputRef.current?.click()
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <ImagePlus className="h-4 w-4 text-sky-400" />
+                    Insert Image (or Ctrl+V)
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleVoiceRecording()}
+                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Mic className={`h-4 w-4 ${recording ? 'text-rose-400' : 'text-emerald-400'}`} />
+                    {recording ? 'Stop Voice Recording' : 'Record Voice Note'}
+                  </span>
                 </button>
               </div>
             </motion.div>
