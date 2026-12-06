@@ -60,6 +60,10 @@ interface EditorState {
     afterIndex: number,
     options?: { template?: PaperTemplate; paperColor?: string }
   ) => Promise<void>
+  insertImportedPages: (
+    afterIndex: number,
+    pages: Array<{ imageAsset: string; width: number; height: number }>
+  ) => Promise<void>
   rotatePage: (pageId: string, delta: 90 | -90) => Promise<void>
   toggleBookmark: (pageId: string) => Promise<void>
   setPageFlag: (pageId: string, flag: RevisionFlag) => Promise<void>
@@ -262,6 +266,43 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       scrollToPageRequest: { index: insertAt, nonce: Date.now() }
     })
     toast.success(`Added page ${insertAt + 1}`)
+  },
+
+  insertImportedPages: async (afterIndex, imported) => {
+    const { activeDoc } = get()
+    if (!activeDoc || imported.length === 0) return
+    const { entry, manifest } = activeDoc
+
+    const newPages: PageRef[] = imported.map((item) => ({
+      id: makePageId(),
+      kind: 'image',
+      imageAsset: item.imageAsset,
+      paperColor: '#ffffff',
+      lineSpacing: 28,
+      width: Math.max(120, Math.round(item.width)),
+      height: Math.max(120, Math.round(item.height)),
+      rotation: 0,
+      bookmarked: false,
+      flag: 'none',
+      hasAnnotations: false,
+      hasAudio: false
+    }))
+
+    const insertAt = Math.min(Math.max(0, afterIndex + 1), manifest.pages.length)
+    const nextPages = [...manifest.pages]
+    nextPages.splice(insertAt, 0, ...newPages)
+
+    const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
+      pages: nextPages
+    })
+    set({
+      activeDoc: { ...activeDoc, manifest: updated },
+      currentPageIndex: insertAt,
+      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+    })
+    toast.success(
+      `Imported ${newPages.length} ${newPages.length === 1 ? 'page' : 'pages'} at Page ${insertAt + 1}`
+    )
   },
 
   rotatePage: async (pageId, delta) => {

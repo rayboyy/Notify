@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FilePlus2,
+  FileUp,
   Hand,
   Library,
   Lock,
@@ -42,10 +43,12 @@ const LAYOUT_OPTIONS: Array<{ id: ReadingLayoutMode; label: string; Icon: typeof
 
 export function EditorTopBar({
   onToggleSearch,
-  onOpenExport
+  onOpenExport,
+  onOpenImportPages
 }: {
   onToggleSearch: () => void
   onOpenExport: () => void
+  onOpenImportPages: () => void
 }) {
   const {
     activeDoc,
@@ -373,7 +376,21 @@ export function EditorTopBar({
                       }}
                       className="mt-3.5 w-full rounded-xl bg-[var(--accent)] py-2 text-[12px] font-semibold text-[var(--accent-fg)] hover:opacity-90"
                     >
-                      Insert Page
+                      Insert Template Page
+                    </button>
+
+                    <div className="my-2.5 h-px bg-[var(--border-subtle)]" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddPageOpen(false)
+                        onOpenImportPages()
+                      }}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent-soft)]"
+                    >
+                      <FileUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      Import PDF / Image Pages...
                     </button>
                   </motion.div>
                 </Popover.Content>

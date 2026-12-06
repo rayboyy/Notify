@@ -50,7 +50,7 @@ export default function App() {
         />
 
         <div className="relative flex-1 overflow-hidden">
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="popLayout" initial={false}>
             {!loaded ? null : showOnboarding ? (
               <OnboardingModal key="onboarding" />
             ) : activeDoc ? (

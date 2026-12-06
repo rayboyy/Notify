@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Dialog } from 'radix-ui'
-import { motion } from 'motion/react'
-import { Check, Folder, Home, Plus, X } from 'lucide-react'
+import { Dialog, Popover } from 'radix-ui'
+import { AnimatePresence, motion } from 'motion/react'
+import { Check, ChevronDown, Folder, Home, Plus, X } from 'lucide-react'
 import { FOLDER_COLORS, PAGE_SIZES, SPINE_COLORS, type PageSizeId } from '@shared/constants'
 import type { CoverConfig, PaperTemplate, RevisionFlag } from '@shared/schemas'
 import type { LibraryFolderEntry, LibraryNotebookEntry } from '@shared/types'
-import { TRANSITION_MODAL } from '@renderer/lib/motion'
+import { TRANSITION_MODAL, TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { PAPER_COLOR_PRESETS } from '@renderer/lib/templates'
 import { FolderGraphic } from './FolderCard'
 import { BookCoverGraphic } from './NotebookCard'
 import { FOLDER_ICON_OPTIONS } from './libraryHelpers'
@@ -280,6 +281,8 @@ export function NotebookDialog({
   const [favorite, setFavorite] = useState(false)
   const [flag, setFlag] = useState<RevisionFlag>('none')
   const [saving, setSaving] = useState(false)
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
+  const [sizeMenuOpen, setSizeMenuOpen] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -344,10 +347,14 @@ export function NotebookDialog({
     }
   }
 
+  const activeTemplateLabel =
+    TEMPLATE_OPTIONS.find((t) => t.id === template)?.label ?? 'College Ruled'
+  const activeSizeInfo = PAGE_SIZES[pageSize]
+
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
         <Dialog.Content asChild>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <motion.form
@@ -355,156 +362,296 @@ export function NotebookDialog({
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={TRANSITION_MODAL}
-              className="notify-glass max-h-[88vh] w-full max-w-[600px] overflow-y-auto rounded-2xl p-6"
+              className="notify-glass max-h-[90vh] w-full max-w-[700px] overflow-y-auto rounded-3xl p-6"
             >
-              <div className="flex items-center justify-between">
-                <Dialog.Title className="text-[16px] font-semibold text-[var(--text-primary)]">
-                  {editingNotebook ? 'Edit Book & Cover' : 'New Blank Notebook'}
-                </Dialog.Title>
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-4">
+                <div>
+                  <Dialog.Title className="text-[17px] font-bold tracking-tight text-[var(--text-primary)]">
+                    {editingNotebook ? 'Edit Notebook & Cover' : 'New Blank Notebook'}
+                  </Dialog.Title>
+                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                    Customize your tactile cover, paper template, and dimensions.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close modal"
-                  className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  className="rounded-xl p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-[150px_1fr]">
-                {/* Live Book Preview */}
-                <div className="flex flex-col items-center justify-start pt-1">
-                  <BookCoverGraphic
-                    cover={cover}
-                    title={title || 'Notebook'}
-                    kind={editingNotebook?.kind ?? 'notebook'}
-                    className="w-[132px]"
-                  />
-                  <p className="mt-2.5 text-center text-[11px] text-[var(--text-muted)]">
-                    Live Cover Preview
-                  </p>
+              <div className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-[204px_1fr]">
+                {/* Left Studio Showcase Column */}
+                <div className="flex flex-col items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-5">
+                  <div className="flex flex-col items-center">
+                    <BookCoverGraphic
+                      cover={cover}
+                      title={title || 'Untitled Notebook'}
+                      kind={editingNotebook?.kind ?? 'notebook'}
+                      className="w-[144px] drop-shadow-xl"
+                    />
+                    <span className="mt-3 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      {COVER_STYLES.find((s) => s.id === cover.style)?.label ?? 'Kraft'} Cover
+                    </span>
+                  </div>
+
+                  {/* Live Paper Summary Pill */}
+                  <div className="mt-5 w-full space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-3 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--text-muted)]">Template</span>
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {activeTemplateLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--text-muted)]">Format</span>
+                      <span className="font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
+                        {activeSizeInfo.width} × {activeSizeInfo.height} pt
+                      </span>
+                    </div>
+                    <div className="pt-1.5 border-t border-[var(--border-subtle)]">
+                      <div className="mb-1.5 text-[10px] text-[var(--text-muted)]">Paper Color</div>
+                      <div className="flex items-center justify-between gap-1">
+                        {PAPER_COLOR_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            title={p.label}
+                            onClick={() => setPaperColor(p.hex)}
+                            className={`h-4.5 w-4.5 rounded-full border border-[var(--border-strong)] transition-transform hover:scale-110 ${
+                              paperColor === p.hex
+                                ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                                : ''
+                            }`}
+                            style={{ backgroundColor: p.hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Form Fields */}
+                {/* Right Configuration Column */}
                 <div className="space-y-4">
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Title
+                    <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Notebook Title
                     </label>
                     <input
                       autoFocus
                       type="text"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="e.g. Electrochemistry Notes"
-                      className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      placeholder="e.g. Organic Chemistry — Week 4"
+                      className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
 
+                  {/* Single clean row for Cover Style — no awkward orphan wrap */}
                   <div>
-                    <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Cover Style
+                    <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Cover Material
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {COVER_STYLES.map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setCover({ ...cover, style: s.id, mode: 'tactile' })}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                            cover.style === s.id
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                          }`}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
+                    <div className="grid grid-cols-7 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-1">
+                      {COVER_STYLES.map((s) => {
+                        const active = cover.style === s.id
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => setCover({ ...cover, style: s.id, mode: 'tactile' })}
+                            className={`rounded-lg py-1.5 text-center text-[10.5px] font-medium transition-all ${
+                              active
+                                ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--accent)]/50'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {s.label}
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* Even 5x2 Color Grids with Active Checkmarks */}
+                  <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      <label className="mb-2 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                         Cover Color
                       </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {COVER_COLORS.map((hex) => (
-                          <button
-                            key={hex}
-                            type="button"
-                            onClick={() => setCover({ ...cover, coverColor: hex })}
-                            className={`h-5.5 w-5.5 rounded-full ${
-                              cover.coverColor === hex
-                                ? 'ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
-                                : ''
-                            }`}
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
+                      <div className="grid grid-cols-5 gap-2">
+                        {COVER_COLORS.map((hex) => {
+                          const selected = cover.coverColor === hex
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => setCover({ ...cover, coverColor: hex })}
+                              className={`flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/15 transition-transform hover:scale-110 ${
+                                selected
+                                  ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
+                                  : ''
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            >
+                              {selected && <Check className="h-3.5 w-3.5 text-white drop-shadow-xs" strokeWidth={2.75} />}
+                            </button>
+                          )
+                        })}
                       </div>
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Spine Color
+                      <label className="mb-2 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Spine Accent
                       </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {SPINE_COLORS.map((hex) => (
-                          <button
-                            key={hex}
-                            type="button"
-                            onClick={() => setCover({ ...cover, spineColor: hex })}
-                            className={`h-5.5 w-5.5 rounded-full ${
-                              cover.spineColor === hex
-                                ? 'ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
-                                : ''
-                            }`}
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
+                      <div className="grid grid-cols-5 gap-2">
+                        {SPINE_COLORS.map((hex) => {
+                          const selected = cover.spineColor === hex
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => setCover({ ...cover, spineColor: hex })}
+                              className={`flex h-6.5 w-6.5 items-center justify-center rounded-full border border-white/15 transition-transform hover:scale-110 ${
+                                selected
+                                  ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
+                                  : ''
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            >
+                              {selected && <Check className="h-3.5 w-3.5 text-white drop-shadow-xs" strokeWidth={2.75} />}
+                            </button>
+                          )
+                        })}
                       </div>
                     </div>
                   </div>
 
+                  {/* Custom Studio Popover Dropdowns (replacing native <select>) */}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Default Paper Template
+                      <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Paper Template
                       </label>
-                      <select
-                        value={template}
-                        onChange={(e) => setTemplate(e.target.value as PaperTemplate)}
-                        className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                      >
-                        {TEMPLATE_OPTIONS.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.label}
-                          </option>
-                        ))}
-                      </select>
+                      <Popover.Root open={templateMenuOpen} onOpenChange={setTemplateMenuOpen}>
+                        <Popover.Trigger asChild>
+                          <button
+                            type="button"
+                            className="flex w-full items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60"
+                          >
+                            <span className="truncate">{activeTemplateLabel}</span>
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                          </button>
+                        </Popover.Trigger>
+                        <AnimatePresence>
+                          {templateMenuOpen && (
+                            <Popover.Portal forceMount>
+                              <Popover.Content align="start" sideOffset={6} asChild>
+                                <motion.div
+                                  initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                                  exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                                  transition={TRANSITION_POPOVER}
+                                  className="notify-glass z-[70] w-[300px] rounded-2xl p-2 text-[12px]"
+                                >
+                                  <div className="grid max-h-56 grid-cols-2 gap-1 overflow-y-auto pr-0.5">
+                                    {TEMPLATE_OPTIONS.map((t) => {
+                                      const selected = template === t.id
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setTemplate(t.id)
+                                            setTemplateMenuOpen(false)
+                                          }}
+                                          className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-[11.5px] font-medium transition-colors ${
+                                            selected
+                                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          <span className="truncate">{t.label}</span>
+                                          {selected && <Check className="h-3 w-3 shrink-0" strokeWidth={2.5} />}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                </motion.div>
+                              </Popover.Content>
+                            </Popover.Portal>
+                          )}
+                        </AnimatePresence>
+                      </Popover.Root>
                     </div>
 
                     {!editingNotebook ? (
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           Page Size
                         </label>
-                        <select
-                          value={pageSize}
-                          onChange={(e) => setPageSize(e.target.value as PageSizeId)}
-                          className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                        >
-                          {(Object.keys(PAGE_SIZES) as PageSizeId[]).map((id) => (
-                            <option key={id} value={id}>
-                              {PAGE_SIZES[id].label}
-                            </option>
-                          ))}
-                        </select>
+                        <Popover.Root open={sizeMenuOpen} onOpenChange={setSizeMenuOpen}>
+                          <Popover.Trigger asChild>
+                            <button
+                              type="button"
+                              className="flex w-full items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60"
+                            >
+                              <span className="truncate">{activeSizeInfo.label}</span>
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                            </button>
+                          </Popover.Trigger>
+                          <AnimatePresence>
+                            {sizeMenuOpen && (
+                              <Popover.Portal forceMount>
+                                <Popover.Content align="end" sideOffset={6} asChild>
+                                  <motion.div
+                                    initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                                    exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                                    transition={TRANSITION_POPOVER}
+                                    className="notify-glass z-[70] w-[228px] rounded-2xl p-1.5 text-[12px]"
+                                  >
+                                    {(Object.keys(PAGE_SIZES) as PageSizeId[]).map((id) => {
+                                      const info = PAGE_SIZES[id]
+                                      const selected = pageSize === id
+                                      return (
+                                        <button
+                                          key={id}
+                                          type="button"
+                                          onClick={() => {
+                                            setPageSize(id)
+                                            setSizeMenuOpen(false)
+                                          }}
+                                          className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition-colors ${
+                                            selected
+                                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          <div>
+                                            <div className="text-[12px] font-medium">{info.label}</div>
+                                            <div className="font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
+                                              {info.width} × {info.height} pt
+                                            </div>
+                                          </div>
+                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
+                                        </button>
+                                      )
+                                    })}
+                                  </motion.div>
+                                </Popover.Content>
+                              </Popover.Portal>
+                            )}
+                          </AnimatePresence>
+                        </Popover.Root>
                       </div>
                     ) : (
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                           Cover Label Text
                         </label>
                         <input
@@ -512,7 +659,7 @@ export function NotebookDialog({
                           value={cover.labelText ?? ''}
                           onChange={(e) => setCover({ ...cover, labelText: e.target.value })}
                           placeholder="Optional plate text"
-                          className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                          className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                         />
                       </div>
                     )}
@@ -520,14 +667,14 @@ export function NotebookDialog({
 
                   {/* Tags */}
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <label className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       Tags
                     </label>
                     <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
                       {tags.map((t) => (
                         <span
                           key={t}
-                          className="flex items-center gap-1 rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
+                          className="flex items-center gap-1 rounded-lg bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
                         >
                           #{t}
                           <button
@@ -550,27 +697,27 @@ export function NotebookDialog({
                           }
                         }}
                         placeholder="Add tag + Enter..."
-                        className="min-w-[110px] flex-1 bg-transparent px-1 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                        className="min-w-[110px] flex-1 bg-transparent px-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                       />
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="mt-6 flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+              <div className="mt-6 flex justify-end gap-2.5 border-t border-[var(--border-subtle)] pt-4">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-xl px-3.5 py-2 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  className="rounded-xl px-4 py-2 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!title.trim() || saving}
-                  className="rounded-xl bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  className="rounded-xl bg-[var(--accent)] px-5 py-2 text-[13px] font-semibold text-[var(--accent-fg)] shadow-sm transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
-                  {saving ? 'Saving...' : editingNotebook ? 'Save Book' : 'Create Notebook'}
+                  {saving ? 'Saving...' : editingNotebook ? 'Save Changes' : 'Create Notebook'}
                 </button>
               </div>
             </motion.form>

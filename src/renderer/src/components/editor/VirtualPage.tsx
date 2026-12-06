@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Camera, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
+import { NOTIFY_INTERNAL_DIR } from '@shared/constants'
 import { pdfCache } from '@renderer/lib/pdfCache'
 import { renderPaperTemplate } from '@renderer/lib/templates'
 import { useEditorStore, type PdfEyeCareFilter } from '@renderer/stores/editorStore'
@@ -138,6 +139,52 @@ export function VirtualPage({
       return () => {
         cancelled = true
         pdfCache.cancelTask(taskKey)
+      }
+    }
+
+    if (page.kind === 'image' && page.imageAsset && activeEntry) {
+      let cancelled = false
+      setRendering(true)
+      const prefix = activeEntry.relDir ? `${activeEntry.relDir}/` : ''
+      const assetUrl = pdfCache.buildVaultUrl(
+        `${prefix}${NOTIFY_INTERNAL_DIR}/items/${activeEntry.id}/assets/${page.imageAsset}`
+      )
+      const img = new Image()
+      img.onload = () => {
+        if (cancelled) return
+        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        const targetW = Math.max(1, Math.round(eff.width * zoom))
+        const targetH = Math.max(1, Math.round(eff.height * zoom))
+        canvas.width = Math.round(targetW * dpr)
+        canvas.height = Math.round(targetH * dpr)
+        canvas.style.width = `${targetW}px`
+        canvas.style.height = `${targetH}px`
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.fillStyle = '#ffffff'
+          ctx.fillRect(0, 0, targetW, targetH)
+          ctx.save()
+          if (page.rotation !== 0) {
+            ctx.translate(targetW / 2, targetH / 2)
+            ctx.rotate((page.rotation * Math.PI) / 180)
+            const rotated = page.rotation === 90 || page.rotation === 270
+            const drawW = rotated ? targetH : targetW
+            const drawH = rotated ? targetW : targetH
+            ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH)
+          } else {
+            ctx.drawImage(img, 0, 0, targetW, targetH)
+          }
+          ctx.restore()
+        }
+        setRendering(false)
+      }
+      img.onerror = () => {
+        if (!cancelled) setRendering(false)
+      }
+      img.src = assetUrl
+      return () => {
+        cancelled = true
       }
     }
 

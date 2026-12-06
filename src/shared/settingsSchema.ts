@@ -42,7 +42,25 @@ export const AppSettingsSchema = z.object({
   })
 })
 
-export const AppSettingsPatchSchema = AppSettingsSchema.partial()
+export const WindowBoundsPatchSchema = z.object({
+  x: z.number().int().optional(),
+  y: z.number().int().optional(),
+  width: z.number().int().min(900).optional(),
+  height: z.number().int().min(620).optional(),
+  isMaximized: z.boolean().optional()
+})
+
+export const AppSettingsPatchSchema = z.object({
+  schemaVersion: z.literal(1).optional(),
+  theme: ThemeIdSchema.optional(),
+  accent: AccentIdSchema.optional(),
+  useMicaBackdrop: z.boolean().optional(),
+  reduceAnimations: z.boolean().optional(),
+  vaultPath: z.string().nullable().optional(),
+  recentVaults: z.array(z.string()).optional(),
+  onboardingCompleted: z.boolean().optional(),
+  windowBounds: WindowBoundsPatchSchema.optional()
+})
 
 export type ThemeId = z.infer<typeof ThemeIdSchema>
 export type AccentId = z.infer<typeof AccentIdSchema>

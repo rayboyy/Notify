@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion } from 'motion/react'
-import { Bookmark, FileText, Layers, ListTree, X } from 'lucide-react'
+import { Bookmark, FileText, FileUp, Layers, ListTree, X } from 'lucide-react'
 import { useEditorStore, type SideDrawerTab } from '@renderer/stores/editorStore'
 import type { PdfOutlineItem } from '@renderer/lib/pdfCache'
 import { TEMPLATE_LABELS } from '@renderer/lib/templates'
@@ -49,7 +49,7 @@ function OutlineTree({
   )
 }
 
-export function SideDrawer() {
+export function SideDrawer({ onOpenImportPages }: { onOpenImportPages?: () => void }) {
   const {
     activeDoc,
     currentPageIndex,
@@ -124,7 +124,18 @@ export function SideDrawer() {
       {/* Tab Body */}
       <div ref={pagesListRef} className="flex-1 overflow-y-auto p-2.5">
         {sideDrawerTab === 'pages' && (
-          <div className="relative w-full" style={{ height: pageVirtualizer.getTotalSize() }}>
+          <>
+            {onOpenImportPages && (
+              <button
+                type="button"
+                onClick={onOpenImportPages}
+                className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)]/70 py-2 text-[11.5px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+              >
+                <FileUp className="h-3.5 w-3.5" />
+                Import PDF / Image Page
+              </button>
+            )}
+            <div className="relative w-full" style={{ height: pageVirtualizer.getTotalSize() }}>
             {pageVirtualizer.getVirtualItems().map((row) => {
               const p = pages[row.index]
               if (!p) return null
@@ -152,7 +163,11 @@ export function SideDrawer() {
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                     <span className="font-mono tabular-nums">Page {row.index + 1}</span>
                     <span className="truncate text-[10px] text-[var(--text-muted)]">
-                      {p.kind === 'pdf' ? 'PDF' : TEMPLATE_LABELS[p.template ?? 'blank']}
+                      {p.kind === 'pdf'
+                        ? 'PDF'
+                        : p.kind === 'image'
+                          ? 'Imported'
+                          : TEMPLATE_LABELS[p.template ?? 'blank']}
                     </span>
                   </span>
                   <span className="flex items-center gap-1.5">
@@ -170,6 +185,7 @@ export function SideDrawer() {
               )
             })}
           </div>
+          </>
         )}
 
         {sideDrawerTab === 'outline' && (
