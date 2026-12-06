@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", Consolas, monospace;
+
+  --radius-card: 14px;
+  --radius-pill: 16px;
+  --radius-menu: 14px;
+  --radius-control: 10px;
+}
+
+:root[data-theme="dark-studio"] {
+  --bg-canvas: #111114;
+  --bg-surface: #18181d;
+  --bg-elevated: #202027;
+  --bg-glass: rgba(23, 23, 29, 0.82);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --ambient-glow-1: rgba(139, 92, 246, 0.09);
+  --ambient-glow-2: rgba(59, 130, 246, 0.06);
+  --shadow-float: 0 12px 36px -8px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+:root[data-accent="lavender"] {
+  --accent: #c4a7f7;
+  --accent-strong: #a78bfa;
+  --accent-fg: #14101d;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
