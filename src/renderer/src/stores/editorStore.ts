@@ -1,0 +1,340 @@
+import { create } from 'zustand'
+import { toast } from 'sonner'
+import type { LibraryNotebookEntry } from '@shared/types'
+import type { NotebookManifest, PageRef, PaperTemplate, RevisionFlag } from '@shared/schemas'
+import { pdfCache, type PdfOutlineItem } from '@renderer/lib/pdfCache'
+
+export type ReadingLayoutMode = 'vertical' | 'horizontal' | 'spread'
+export type PdfEyeCareFilter = 'original' | 'smart-dark' | 'sepia' | 'comfort'
+export type ZoomMode = 'fit-width' | 'fit-page' | 'custom'
+export type SideDrawerTab = 'outline' | 'bookmarks' | 'pages'
+
+export interface ActiveDocument {
+  entry: LibraryNotebookEntry
+  manifest: NotebookManifest
+  pdfRelPath: string | null
+}
+
+let progressTimer: ReturnType<typeof setTimeout> | null = null
+
+function makePageId(): string {
+  const rand = Math.random().toString(36).slice(2, 8)
+  return `pg_${Date.now().toString(36)}_${rand}`
+}
+
+interface EditorState {
+  activeDoc: ActiveDocument | null
+  currentPageIndex: number
+  scrollToPageRequest: { index: number; nonce: number } | null
+
+  zoom: number
+  zoomMode: ZoomMode
+  layoutMode: ReadingLayoutMode
+  pdfFilter: PdfEyeCareFilter
+  zoomLock: boolean
+  panningLock: boolean
+  textSelectionEnabled: boolean
+
+  sideDrawerOpen: boolean
+  sideDrawerTab: SideDrawerTab
+  outline: PdfOutlineItem[]
+
+  openDocument: (entry: LibraryNotebookEntry) => Promise<void>
+  closeDocument: () => Promise<void>
+
+  setCurrentPageIndex: (index: number) => void
+  jumpToPage: (index: number) => void
+  setZoom: (zoom: number, mode?: ZoomMode) => void
+  zoomBy: (delta: number) => void
+  setZoomMode: (mode: ZoomMode) => void
+  setLayoutMode: (mode: ReadingLayoutMode) => void
+  setPdfFilter: (filter: PdfEyeCareFilter) => void
+  toggleZoomLock: () => void
+  togglePanningLock: () => void
+  toggleTextSelection: () => void
+  setSideDrawer: (open: boolean, tab?: SideDrawerTab) => void
+
+  insertTemplatePage: (
+    afterIndex: number,
+    options?: { template?: PaperTemplate; paperColor?: string }
+  ) => Promise<void>
+  rotatePage: (pageId: string, delta: 90 | -90) => Promise<void>
+  toggleBookmark: (pageId: string) => Promise<void>
+  setPageFlag: (pageId: string, flag: RevisionFlag) => Promise<void>
+  deletePage: (pageId: string) => Promise<void>
+  toggleDocFavorite: () => Promise<void>
+}
+
+export const useEditorStore = create<EditorState>((set, get) => ({
+  activeDoc: null,
+  currentPageIndex: 0,
+  scrollToPageRequest: null,
+
+  zoom: 1,
+  zoomMode: 'fit-width',
+  layoutMode: 'vertical',
+  pdfFilter: 'original',
+  zoomLock: false,
+  panningLock: false,
+  textSelectionEnabled: true,
+
+  sideDrawerOpen: false,
+  sideDrawerTab: 'pages',
+  outline: [],
+
+  openDocument: async (entry) => {
+    try {
+      const freshManifest = await window.notifyAPI.fs.readManifest(entry.relDir, entry.id)
+      const pdfRelPath =
+        freshManifest.kind === 'pdf' && freshManifest.sourcePdfName
+          ? entry.relDir
+            ? `${entry.relDir}/${freshManifest.sourcePdfName}`
+            : freshManifest.sourcePdfName
+          : null
+
+      const clampedIndex = Math.min(
+        Math.max(0, freshManifest.lastPageIndex),
+        Math.max(0, freshManifest.pages.length - 1)
+      )
+
+      set({
+        activeDoc: { entry, manifest: freshManifest, pdfRelPath },
+        currentPageIndex: clampedIndex,
+        scrollToPageRequest: { index: clampedIndex, nonce: Date.now() },
+        zoom: freshManifest.lastZoom || 1,
+        zoomMode: freshManifest.lastZoom && freshManifest.lastZoom !== 1 ? 'custom' : 'fit-width',
+        outline: []
+      })
+
+      // Update lastOpenedAt in background
+      void window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
+        lastOpenedAt: new Date().toISOString()
+      })
+
+      // Extract embedded PDF TOC outline & lazy page-1 cover thumbnail
+      if (pdfRelPath) {
+        void pdfCache.extractOutline(pdfRelPath).then((outline) => {
+          if (get().activeDoc?.entry.id === entry.id) {
+            set({ outline })
+          }
+        })
+
+        if (!entry.hasCoverThumb) {
+          void pdfCache.generateCoverThumbnail(pdfRelPath).then((bytes) => {
+            if (bytes) {
+              void window.notifyAPI.annotations.saveCoverThumb(entry.relDir, entry.id, bytes)
+            }
+          })
+        }
+      }
+    } catch (err) {
+      toast.error('Unable to open document', {
+        description: err instanceof Error ? err.message : undefined
+      })
+    }
+  },
+
+  closeDocument: async () => {
+    const { activeDoc, currentPageIndex, zoom } = get()
+    if (progressTimer) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+    }
+    if (activeDoc) {
+      await window.notifyAPI.fs
+        .updateManifest(activeDoc.entry.relDir, activeDoc.entry.id, {
+          lastPageIndex: currentPageIndex,
+          lastZoom: zoom
+        })
+        .catch(() => {})
+    }
+    set({ activeDoc: null, outline: [], sideDrawerOpen: false })
+  },
+
+  setCurrentPageIndex: (index) => {
+    const { activeDoc, currentPageIndex } = get()
+    if (!activeDoc) return
+    const clamped = Math.min(Math.max(0, index), Math.max(0, activeDoc.manifest.pages.length - 1))
+    if (clamped === currentPageIndex) return
+    set({ currentPageIndex: clamped })
+
+    if (progressTimer) clearTimeout(progressTimer)
+    progressTimer = setTimeout(() => {
+      const latest = get()
+      if (!latest.activeDoc) return
+      void window.notifyAPI.fs.updateManifest(
+        latest.activeDoc.entry.relDir,
+        latest.activeDoc.entry.id,
+        {
+          lastPageIndex: latest.currentPageIndex,
+          lastZoom: latest.zoom
+        }
+      )
+    }, 500)
+  },
+
+  jumpToPage: (index) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const clamped = Math.min(Math.max(0, index), Math.max(0, activeDoc.manifest.pages.length - 1))
+    set({
+      currentPageIndex: clamped,
+      scrollToPageRequest: { index: clamped, nonce: Date.now() }
+    })
+  },
+
+  setZoom: (zoom, mode = 'custom') => {
+    if (get().zoomLock) return
+    const clamped = Math.min(5, Math.max(0.25, Math.round(zoom * 100) / 100))
+    set({ zoom: clamped, zoomMode: mode })
+  },
+
+  zoomBy: (delta) => {
+    const { zoom, zoomLock } = get()
+    if (zoomLock) return
+    const clamped = Math.min(5, Math.max(0.25, Math.round((zoom + delta) * 100) / 100))
+    set({ zoom: clamped, zoomMode: 'custom' })
+  },
+
+  setZoomMode: (zoomMode) => {
+    if (get().zoomLock) return
+    set({ zoomMode })
+  },
+
+  setLayoutMode: (layoutMode) => set({ layoutMode }),
+  setPdfFilter: (pdfFilter) => set({ pdfFilter }),
+  toggleZoomLock: () =>
+    set((s) => {
+      toast.info(s.zoomLock ? 'Zoom unlocked' : 'Zoom locked')
+      return { zoomLock: !s.zoomLock }
+    }),
+  togglePanningLock: () =>
+    set((s) => {
+      toast.info(s.panningLock ? 'Panning unlocked' : 'Panning locked for steady writing')
+      return { panningLock: !s.panningLock }
+    }),
+  toggleTextSelection: () => set((s) => ({ textSelectionEnabled: !s.textSelectionEnabled })),
+  setSideDrawer: (open, tab) =>
+    set((s) => ({
+      sideDrawerOpen: open,
+      sideDrawerTab: tab ?? s.sideDrawerTab
+    })),
+
+  insertTemplatePage: async (afterIndex, options) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const { entry, manifest } = activeDoc
+    const refPage = manifest.pages[afterIndex] ?? manifest.pages[0]
+    const width = refPage?.width ?? 595
+    const height = refPage?.height ?? 842
+
+    const newPage: PageRef = {
+      id: makePageId(),
+      kind: 'template',
+      template: options?.template ?? manifest.defaultTemplate,
+      paperColor: options?.paperColor ?? manifest.defaultPaperColor,
+      lineSpacing: 28,
+      width,
+      height,
+      rotation: 0,
+      bookmarked: false,
+      flag: 'none',
+      hasAnnotations: false,
+      hasAudio: false
+    }
+
+    const insertAt = Math.min(Math.max(0, afterIndex + 1), manifest.pages.length)
+    const nextPages = [...manifest.pages]
+    nextPages.splice(insertAt, 0, newPage)
+
+    const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
+      pages: nextPages
+    })
+    set({
+      activeDoc: { ...activeDoc, manifest: updated },
+      currentPageIndex: insertAt,
+      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+    })
+    toast.success(`Added page ${insertAt + 1}`)
+  },
+
+  rotatePage: async (pageId, delta) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const nextPages = activeDoc.manifest.pages.map((p) => {
+      if (p.id !== pageId) return p
+      const nextRot = (((p.rotation + delta) % 360) + 360) % 360
+      return { ...p, rotation: nextRot as 0 | 90 | 180 | 270 }
+    })
+    const updated = await window.notifyAPI.fs.updateManifest(
+      activeDoc.entry.relDir,
+      activeDoc.entry.id,
+      { pages: nextPages }
+    )
+    set({ activeDoc: { ...activeDoc, manifest: updated } })
+  },
+
+  toggleBookmark: async (pageId) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    let nowBookmarked = false
+    const nextPages = activeDoc.manifest.pages.map((p) => {
+      if (p.id !== pageId) return p
+      nowBookmarked = !p.bookmarked
+      return { ...p, bookmarked: nowBookmarked }
+    })
+    const updated = await window.notifyAPI.fs.updateManifest(
+      activeDoc.entry.relDir,
+      activeDoc.entry.id,
+      { pages: nextPages }
+    )
+    set({ activeDoc: { ...activeDoc, manifest: updated } })
+    toast.success(nowBookmarked ? 'Page bookmarked' : 'Bookmark removed')
+  },
+
+  setPageFlag: async (pageId, flag) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const nextPages = activeDoc.manifest.pages.map((p) =>
+      p.id === pageId ? { ...p, flag } : p
+    )
+    const updated = await window.notifyAPI.fs.updateManifest(
+      activeDoc.entry.relDir,
+      activeDoc.entry.id,
+      { pages: nextPages }
+    )
+    set({ activeDoc: { ...activeDoc, manifest: updated } })
+  },
+
+  deletePage: async (pageId) => {
+    const { activeDoc, currentPageIndex } = get()
+    if (!activeDoc) return
+    if (activeDoc.manifest.pages.length <= 1) {
+      toast.error('A notebook must have at least one page')
+      return
+    }
+    const nextPages = activeDoc.manifest.pages.filter((p) => p.id !== pageId)
+    const updated = await window.notifyAPI.fs.updateManifest(
+      activeDoc.entry.relDir,
+      activeDoc.entry.id,
+      { pages: nextPages }
+    )
+    set({
+      activeDoc: { ...activeDoc, manifest: updated },
+      currentPageIndex: Math.min(currentPageIndex, nextPages.length - 1)
+    })
+    toast.success('Page removed')
+  },
+
+  toggleDocFavorite: async () => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const nextFav = !activeDoc.manifest.favorite
+    const updated = await window.notifyAPI.fs.updateManifest(
+      activeDoc.entry.relDir,
+      activeDoc.entry.id,
+      { favorite: nextFav }
+    )
+    set({ activeDoc: { ...activeDoc, manifest: updated } })
+  }
+}))

@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState } from 'react'
+import { Bookmark, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
+import type { PageRef, RevisionFlag } from '@shared/schemas'
+import { pdfCache } from '@renderer/lib/pdfCache'
+import { renderPaperTemplate } from '@renderer/lib/templates'
+import type { PdfEyeCareFilter } from '@renderer/stores/editorStore'
+
+interface VirtualPageProps {
+  page: PageRef
+  pageIndex: number
+  pdfRelPath: string | null
+  zoom: number
+  pdfFilter: PdfEyeCareFilter
+  canDelete: boolean
+  onInsertBelow: () => void
+  onToggleBookmark: () => void
+  onCycleFlag: (next: RevisionFlag) => void
+  onRotate: () => void
+  onDelete: () => void
+}
+
+const NEXT_FLAG: Record<RevisionFlag, RevisionFlag> = {
+  none: 'red',
+  red: 'amber',
+  amber: 'green',
+  green: 'none'
+}
+
+const FLAG_HEX: Record<Exclude<RevisionFlag, 'none'>, string> = {
+  red: '#f43f5e',
+  amber: '#f59e0b',
+  green: '#10b981'
+}
+
+const FILTER_CSS: Record<PdfEyeCareFilter, string> = {
+  original: 'none',
+  'smart-dark': 'invert(0.91) hue-rotate(180deg) contrast(0.95)',
+  sepia: 'sepia(0.26) brightness(0.96) contrast(0.96)',
+  comfort: 'brightness(0.88) contrast(0.92)'
+}
+
+export function getEffectivePageDimensions(page: PageRef): { width: number; height: number } {
+  const rotated = page.rotation === 90 || page.rotation === 270
+  const rawW = rotated ? page.height : page.width
+  const rawH = rotated ? page.width : page.height
+
+  // Auto-normalize tiny PDF pages (e.g., index cards / receipts) up to a comfortable min width
+  const minWidth = 360
+  if (rawW < minWidth) {
+    const boost = minWidth / rawW
+    return { width: Math.round(rawW * boost), height: Math.round(rawH * boost) }
+  }
+  return { width: rawW, height: rawH }
+}
+
+export function VirtualPage({
+  page,
+  pageIndex,
+  pdfRelPath,
+  zoom,
+  pdfFilter,
+  canDelete,
+  onInsertBelow,
+  onToggleBookmark,
+  onCycleFlag,
+  onRotate,
+  onDelete
+}: VirtualPageProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [rendering, setRendering] = useState(page.kind === 'pdf')
+
+  const eff = getEffectivePageDimensions(page)
+  const displayW = Math.max(1, Math.round(eff.width * zoom))
+  const displayH = Math.max(1, Math.round(eff.height * zoom))
+  const boostFactor =
+    (page.rotation === 90 || page.rotation === 270 ? page.height : page.width) < 360
+      ? eff.width / (page.rotation === 90 || page.rotation === 270 ? page.height : page.width)
+      : 1
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
+      const taskKey = `slot_${page.id}`
+      let cancelled = false
+      setRendering(true)
+
+      void pdfCache
+        .renderPageToCanvas(
+          pdfRelPath,
+          page.pdfPageIndex,
+          zoom * boostFactor,
+          page.rotation,
+          canvas,
+          taskKey
+        )
+        .then(() => {
+          if (!cancelled) setRendering(false)
+        })
+        .catch(() => {
+          if (!cancelled) setRendering(false)
+        })
+
+      return () => {
+        cancelled = true
+        pdfCache.cancelTask(taskKey)
+      }
+    }
+
+    // Vector Paper Template page
+    renderPaperTemplate(
+      canvas,
+      eff.width,
+      eff.height,
+      zoom,
+      page.template ?? 'ruled-college',
+      page.paperColor || '#1b1b22',
+      page.lineColor,
+      page.lineSpacing
+    )
+    setRendering(false)
+    return undefined
+  }, [
+    boostFactor,
+    eff.height,
+    eff.width,
+    page.id,
+    page.kind,
+    page.lineColor,
+    page.lineSpacing,
+    page.paperColor,
+    page.pdfPageIndex,
+    page.rotation,
+    page.template,
+    pdfRelPath,
+    zoom
+  ])
+
+  return (
+    <div className="group relative flex flex-col items-center">
+      {/* Subtle Page Header Actions (visible on hover or when bookmarked/flagged) */}
+      <div
+        style={{ width: displayW }}
+        className="mb-1.5 flex items-center justify-between px-1 text-[11px] text-[var(--text-muted)]"
+      >
+        <div className="flex items-center gap-2">
+          <span className="font-mono font-medium tabular-nums">Page {pageIndex + 1}</span>
+          {page.bookmarked && (
+            <Bookmark className="h-3 w-3 fill-[var(--accent)] text-[var(--accent)]" />
+          )}
+          {page.flag !== 'none' && (
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: FLAG_HEX[page.flag] }}
+            />
+          )}
+        </div>
+
+        <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={onToggleBookmark}
+            title={page.bookmarked ? 'Remove Bookmark' : 'Bookmark Page'}
+            className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Bookmark
+              className={`h-3.5 w-3.5 ${
+                page.bookmarked ? 'fill-[var(--accent)] text-[var(--accent)]' : ''
+              }`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={() => onCycleFlag(NEXT_FLAG[page.flag])}
+            title="Cycle Revision Flag (Red / Amber / Green)"
+            className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <Flag
+              className="h-3.5 w-3.5"
+              style={
+                page.flag !== 'none'
+                  ? { color: FLAG_HEX[page.flag], fill: FLAG_HEX[page.flag] }
+                  : undefined
+              }
+            />
+          </button>
+          <button
+            type="button"
+            onClick={onRotate}
+            title="Rotate Page 90°"
+            className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onInsertBelow}
+            title="Add Page Directly Below"
+            className="rounded-md p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+          </button>
+          {canDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Remove Page"
+              className="rounded-md p-1 transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Page Surface Container (Layer 0 + Future Ink/Object Layers) */}
+      <div
+        className="relative overflow-hidden rounded-[6px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] ring-1 ring-white/10"
+        style={{
+          width: displayW,
+          height: displayH,
+          backgroundColor: page.kind === 'pdf' ? '#ffffff' : page.paperColor || '#1b1b22'
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          className="block h-full w-full"
+          style={{
+            filter: page.kind === 'pdf' ? FILTER_CSS[pdfFilter] : 'none'
+          }}
+        />
+
+        {rendering && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[var(--bg-surface)]/40 backdrop-blur-[1px]">
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent" />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

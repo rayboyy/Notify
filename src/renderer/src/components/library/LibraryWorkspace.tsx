@@ -9,6 +9,7 @@ import {
   type LibraryCardScale
 } from '@renderer/stores/libraryStore'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
+import { useEditorStore } from '@renderer/stores/editorStore'
 import { TRANSITION_VIEW } from '@renderer/lib/motion'
 import { LibraryTopBar } from './LibraryTopBar'
 import { LibrarySidebar } from './LibrarySidebar'
@@ -29,6 +30,7 @@ const GRID_COLUMNS: Record<LibraryCardScale, string> = {
 
 export function LibraryWorkspace() {
   const { settings } = useSettingsStore()
+  const openDocument = useEditorStore((s) => s.openDocument)
   const {
     navMode,
     currentPath,
@@ -421,7 +423,7 @@ export function LibraryWorkspace() {
                         { kind: 'folder', relDir: f.parentRelPath, entryName: f.name }
                       ])
                     }
-                    onOpenNotebook={openEditNotebook}
+                    onOpenNotebook={(nb) => void openDocument(nb)}
                     onEditNotebook={openEditNotebook}
                     onToggleFavorite={(nb) =>
                       void updateNotebook(nb.relDir, nb.id, { favorite: !nb.manifest.favorite })
@@ -484,7 +486,7 @@ export function LibraryWorkspace() {
                           index={visibleFolders.length + idx}
                           selected={selectedKeys.includes(key)}
                           selectMode={selectMode}
-                          onOpen={() => openEditNotebook(nb)}
+                          onOpen={() => void openDocument(nb)}
                           onToggleSelect={() => toggleSelectKey(key)}
                           onEdit={() => openEditNotebook(nb)}
                           onToggleFavorite={() =>
@@ -648,7 +650,7 @@ export function LibraryWorkspace() {
         onImportPdfs={() => void pickAndImportPdfs()}
         onOpenNotebook={(id) => {
           const found = allNotebooks.find((n) => n.id === id)
-          if (found) openEditNotebook(found)
+          if (found) void openDocument(found)
         }}
       />
     </div>

@@ -3,12 +3,15 @@ import { AnimatePresence, MotionConfig } from 'motion/react'
 import { Toaster } from 'sonner'
 import { THEME_META } from '@shared/settingsSchema'
 import { useSettingsStore } from './stores/settingsStore'
+import { useEditorStore } from './stores/editorStore'
 import { Titlebar } from './components/chrome/Titlebar'
 import { OnboardingModal } from './components/chrome/OnboardingModal'
 import { LibraryWorkspace } from './components/library/LibraryWorkspace'
+import { EditorWorkspace } from './components/editor/EditorWorkspace'
 
 export default function App() {
   const { settings, loaded, load } = useSettingsStore()
+  const activeDoc = useEditorStore((s) => s.activeDoc)
 
   useEffect(() => {
     void load()
@@ -37,6 +40,8 @@ export default function App() {
           <AnimatePresence mode="wait">
             {!loaded ? null : showOnboarding ? (
               <OnboardingModal key="onboarding" />
+            ) : activeDoc ? (
+              <EditorWorkspace key={`editor-${activeDoc.entry.id}`} />
             ) : (
               <LibraryWorkspace key="library-workspace" />
             )}
