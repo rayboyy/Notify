@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Dialog, Popover } from 'radix-ui'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { Check, ChevronDown, Copy, Folder, Home, Plus, X } from 'lucide-react'
 import { FOLDER_COLORS, PAGE_SIZES, SPINE_COLORS, type PageSizeId } from '@shared/constants'
 import type { CoverConfig, PaperTemplate, RevisionFlag } from '@shared/schemas'
 import type { LibraryFolderEntry, LibraryNotebookEntry } from '@shared/types'
-import { TRANSITION_MODAL, TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { TRANSITION_MODAL } from '@renderer/lib/motion'
 import { PAPER_COLOR_PRESETS } from '@renderer/lib/templates'
 import { FolderGraphic } from './FolderCard'
 import { BookCoverGraphic } from './NotebookCard'
 import { FOLDER_ICON_OPTIONS } from './libraryHelpers'
+import { PaperTemplatePreview } from '@renderer/components/shared/PaperTemplatePreview'
 
 const COVER_STYLES: Array<{ id: CoverConfig['style']; label: string }> = [
   { id: 'kraft', label: 'Kraft' },
@@ -284,6 +285,8 @@ export function NotebookDialog({
   const [flag, setFlag] = useState<RevisionFlag>('none')
   const [saving, setSaving] = useState(false)
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
+  const [hoveredTemplate, setHoveredTemplate] = useState<PaperTemplate | null>(null)
+  const [previewTab, setPreviewTab] = useState<'cover' | 'paper'>('cover')
   const [sizeMenuOpen, setSizeMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -383,20 +386,52 @@ export function NotebookDialog({
 
               {/* Clean Spacious 2-Column Layout */}
               <div className="grid grid-cols-1 gap-7 sm:grid-cols-[230px_1fr]">
-                {/* Left Minimal Preview Stage */}
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-6 py-8">
-                  <BookCoverGraphic
-                    cover={cover}
-                    title={title || 'Untitled'}
-                    kind={editingNotebook?.kind ?? 'notebook'}
-                    className="w-[158px] drop-shadow-xl"
-                  />
-                  <p className="mt-5 max-w-full truncate text-center text-[14px] font-semibold text-[var(--text-primary)]">
-                    {title.trim() || 'Untitled Notebook'}
-                  </p>
-                  <p className="mt-1 text-center text-[12px] text-[var(--text-muted)] tabular-nums">
-                    {activeTemplateLabel} · {activeSizeInfo.label}
-                  </p>
+                {/* Left Minimal Preview Stage (Cover / Paper Live Toggle) */}
+                <div className="flex flex-col items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-5">
+                  <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+                    {(['cover', 'paper'] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setPreviewTab(tab)}
+                        className={`cursor-pointer rounded-lg py-1 text-[11.5px] font-semibold capitalize transition-colors ${
+                          previewTab === tab
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {tab === 'cover' ? 'Cover' : 'Paper'}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="my-4 flex flex-1 items-center justify-center">
+                    {previewTab === 'cover' ? (
+                      <BookCoverGraphic
+                        cover={cover}
+                        title={title || 'Untitled'}
+                        kind={editingNotebook?.kind ?? 'notebook'}
+                        className="w-[154px] drop-shadow-xl"
+                      />
+                    ) : (
+                      <div className="w-[154px] aspect-[100/136] overflow-hidden rounded-xl shadow-xl">
+                        <PaperTemplatePreview
+                          template={hoveredTemplate ?? template}
+                          paperColor={paperColor}
+                          className="h-full w-full"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="w-full text-center">
+                    <p className="max-w-full truncate text-[14px] font-semibold text-[var(--text-primary)]">
+                      {title.trim() || 'Untitled Notebook'}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)] tabular-nums">
+                      {activeTemplateLabel} · {activeSizeInfo.label}
+                    </p>
+                  </div>
                 </div>
 
                 {/* Right Clean Minimal Fields */}
@@ -533,55 +568,93 @@ export function NotebookDialog({
                       <label className="mb-1.5 block text-[12px] font-semibold text-[var(--text-secondary)]">
                         Paper Template
                       </label>
-                      <Popover.Root open={templateMenuOpen} onOpenChange={setTemplateMenuOpen}>
+                      <Popover.Root
+                        open={templateMenuOpen}
+                        onOpenChange={(o) => {
+                          setTemplateMenuOpen(o)
+                          if (!o) setHoveredTemplate(null)
+                        }}
+                      >
                         <Popover.Trigger asChild>
                           <button
                             type="button"
-                            className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
+                            className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
                           >
-                            <span className="truncate">{activeTemplateLabel}</span>
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span className="h-6 w-[18px] shrink-0 overflow-hidden rounded-[3px] shadow-xs">
+                                <PaperTemplatePreview template={template} paperColor={paperColor} />
+                              </span>
+                              <span className="truncate">{activeTemplateLabel}</span>
+                            </span>
                             <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                           </button>
                         </Popover.Trigger>
-                        <AnimatePresence>
-                          {templateMenuOpen && (
-                            <Popover.Portal forceMount>
-                              <Popover.Content align="start" sideOffset={6} asChild>
-                                <motion.div
-                                  initial={{ opacity: 0, y: -4 }}
-                                  animate={{ opacity: 1, y: 0 }}
-                                  exit={{ opacity: 0, y: -4 }}
-                                  transition={TRANSITION_POPOVER}
-                                  className="notify-material z-[70] w-[320px] rounded-2xl p-2 text-[12.5px]"
-                                >
-                                  <div className="grid max-h-60 grid-cols-2 gap-1 overflow-y-auto pr-0.5">
-                                    {TEMPLATE_OPTIONS.map((t) => {
-                                      const selected = template === t.id
-                                      return (
-                                        <button
-                                          key={t.id}
-                                          type="button"
-                                          onClick={() => {
-                                            setTemplate(t.id)
-                                            setTemplateMenuOpen(false)
-                                          }}
-                                          className={`flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-[12px] font-medium transition-colors ${
+                        {templateMenuOpen && (
+                          <Popover.Portal>
+                            <Popover.Content
+                              align="start"
+                              sideOffset={8}
+                              className="notify-material z-[70] w-[476px] rounded-2xl p-3.5 text-[12.5px] shadow-2xl outline-none"
+                            >
+                              <div className="grid grid-cols-[148px_1fr] gap-3.5">
+                                {/* Large Live Paper Preview (Noteastic-style!) */}
+                                <div className="flex flex-col items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                                  <div className="w-[116px] aspect-[100/136] overflow-hidden rounded-lg shadow-md">
+                                    <PaperTemplatePreview
+                                      template={hoveredTemplate ?? template}
+                                      paperColor={paperColor}
+                                    />
+                                  </div>
+                                  <p className="mt-2.5 text-center text-[12px] font-semibold text-[var(--text-primary)]">
+                                    {TEMPLATE_OPTIONS.find((x) => x.id === (hoveredTemplate ?? template))
+                                      ?.label ?? activeTemplateLabel}
+                                  </p>
+                                </div>
+
+                                {/* Crisp 3-Column Visual Paper Thumbnail Grid */}
+                                <div className="grid max-h-[248px] grid-cols-3 gap-2 overflow-y-auto pr-1">
+                                  {TEMPLATE_OPTIONS.map((t) => {
+                                    const selected = template === t.id
+                                    return (
+                                      <button
+                                        key={t.id}
+                                        type="button"
+                                        onMouseEnter={() => setHoveredTemplate(t.id)}
+                                        onMouseLeave={() => setHoveredTemplate(null)}
+                                        onClick={() => {
+                                          setTemplate(t.id)
+                                          setHoveredTemplate(null)
+                                          setTemplateMenuOpen(false)
+                                        }}
+                                        className={`flex cursor-pointer flex-col items-center rounded-xl border p-1.5 transition-colors ${
+                                          selected
+                                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                                        }`}
+                                      >
+                                        <div className="w-full aspect-[100/136] overflow-hidden rounded-md shadow-xs">
+                                          <PaperTemplatePreview
+                                            template={t.id}
+                                            paperColor={paperColor}
+                                          />
+                                        </div>
+                                        <span
+                                          className={`mt-1.5 w-full truncate text-center text-[10.5px] font-semibold ${
                                             selected
-                                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                                              ? 'text-[var(--accent)]'
+                                              : 'text-[var(--text-secondary)]'
                                           }`}
                                         >
-                                          <span className="truncate">{t.label}</span>
-                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
-                                        </button>
-                                      )
-                                    })}
-                                  </div>
-                                </motion.div>
-                              </Popover.Content>
-                            </Popover.Portal>
-                          )}
-                        </AnimatePresence>
+                                          {t.label}
+                                        </span>
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            </Popover.Content>
+                          </Popover.Portal>
+                        )}
                       </Popover.Root>
                     </div>
 
@@ -600,49 +673,43 @@ export function NotebookDialog({
                               <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                             </button>
                           </Popover.Trigger>
-                          <AnimatePresence>
-                            {sizeMenuOpen && (
-                              <Popover.Portal forceMount>
-                                <Popover.Content align="end" sideOffset={6} asChild>
-                                  <motion.div
-                                    initial={{ opacity: 0, y: -4 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={{ opacity: 0, y: -4 }}
-                                    transition={TRANSITION_POPOVER}
-                                    className="notify-material z-[70] w-[240px] rounded-2xl p-1.5 text-[12.5px]"
+                        {sizeMenuOpen && (
+                          <Popover.Portal>
+                            <Popover.Content
+                              align="end"
+                              sideOffset={6}
+                              className="notify-material z-[70] w-[240px] rounded-2xl p-1.5 text-[12.5px] shadow-2xl outline-none"
+                            >
+                              {(Object.keys(PAGE_SIZES) as PageSizeId[]).map((id) => {
+                                const info = PAGE_SIZES[id]
+                                const selected = pageSize === id
+                                return (
+                                  <button
+                                    key={id}
+                                    type="button"
+                                    onClick={() => {
+                                      setPageSize(id)
+                                      setSizeMenuOpen(false)
+                                    }}
+                                    className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
+                                      selected
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                                    }`}
                                   >
-                                    {(Object.keys(PAGE_SIZES) as PageSizeId[]).map((id) => {
-                                      const info = PAGE_SIZES[id]
-                                      const selected = pageSize === id
-                                      return (
-                                        <button
-                                          key={id}
-                                          type="button"
-                                          onClick={() => {
-                                            setPageSize(id)
-                                            setSizeMenuOpen(false)
-                                          }}
-                                          className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
-                                            selected
-                                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                          }`}
-                                        >
-                                          <div>
-                                            <div className="text-[12.5px] font-semibold">{info.label}</div>
-                                            <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                                              {info.width} × {info.height} pt
-                                            </div>
-                                          </div>
-                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
-                                        </button>
-                                      )
-                                    })}
-                                  </motion.div>
-                                </Popover.Content>
-                              </Popover.Portal>
-                            )}
-                          </AnimatePresence>
+                                    <div>
+                                      <div className="text-[12.5px] font-semibold">{info.label}</div>
+                                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                                        {info.width} × {info.height} pt
+                                      </div>
+                                    </div>
+                                    {selected && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
+                                  </button>
+                                )
+                              })}
+                            </Popover.Content>
+                          </Popover.Portal>
+                        )}
                         </Popover.Root>
                       </div>
                     ) : (

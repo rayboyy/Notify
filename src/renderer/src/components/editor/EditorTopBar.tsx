@@ -30,6 +30,7 @@ import {
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { PAPER_COLOR_PRESETS, TEMPLATE_LABELS } from '@renderer/lib/templates'
 import { TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { PaperTemplatePreview } from '@renderer/components/shared/PaperTemplatePreview'
 
 const EYE_CARE_OPTIONS: Array<{ id: PdfEyeCareFilter; label: string; desc: string }> = [
   { id: 'original', label: 'Original', desc: 'True source PDF colors' },
@@ -383,90 +384,96 @@ export function EditorTopBar({
               {!minimalTopBar && <span>Add Page</span>}
             </button>
           </Popover.Trigger>
-          <AnimatePresence>
-            {addPageOpen && (
-              <Popover.Portal forceMount>
-                <Popover.Content align="end" sideOffset={8} asChild>
-                  <motion.div
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={TRANSITION_POPOVER}
-                    className="notify-material z-50 w-72 rounded-xl p-3.5 text-[12px] shadow-xl"
-                  >
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Insert Paper Template Below Page {currentPageIndex + 1}
-                    </p>
+          {addPageOpen && (
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={8}
+                className="notify-material z-50 w-[348px] rounded-2xl p-4 text-[12px] shadow-2xl outline-none"
+              >
+                <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Insert Paper Template Below Page {currentPageIndex + 1}
+                </p>
 
-                    <div className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto pr-1">
-                      {(Object.keys(TEMPLATE_LABELS) as PaperTemplate[]).map((tpl) => (
-                        <button
-                          key={tpl}
-                          type="button"
-                          onClick={() => setSelectedTemplate(tpl)}
-                          className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition-colors ${
-                            selectedTemplate === tpl
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                <div className="grid max-h-[240px] grid-cols-3 gap-2 overflow-y-auto pr-1">
+                  {(Object.keys(TEMPLATE_LABELS) as PaperTemplate[]).map((tpl) => {
+                    const active = selectedTemplate === tpl
+                    return (
+                      <button
+                        key={tpl}
+                        type="button"
+                        onClick={() => setSelectedTemplate(tpl)}
+                        className={`flex cursor-pointer flex-col items-center rounded-xl border p-1.5 transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div className="w-full aspect-[100/136] overflow-hidden rounded-md shadow-xs">
+                          <PaperTemplatePreview template={tpl} paperColor={selectedColor} />
+                        </div>
+                        <span
+                          className={`mt-1.5 w-full truncate text-center text-[10.5px] font-semibold ${
+                            active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           {TEMPLATE_LABELS[tpl]}
-                        </button>
-                      ))}
-                    </div>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
 
-                    <p className="mb-1.5 mt-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Paper Color
-                    </p>
-                    <div className="flex items-center gap-2">
-                      {PAPER_COLOR_PRESETS.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          title={c.label}
-                          onClick={() => setSelectedColor(c.hex)}
-                          className={`h-6 w-6 rounded-full border border-[var(--border-strong)] ${
-                            selectedColor === c.hex
-                              ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
-                              : ''
-                          }`}
-                          style={{ backgroundColor: c.hex }}
-                        />
-                      ))}
-                    </div>
-
+                <p className="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Paper Color
+                </p>
+                <div className="flex items-center gap-2">
+                  {PAPER_COLOR_PRESETS.map((c) => (
                     <button
+                      key={c.id}
                       type="button"
-                      onClick={() => {
-                        void insertTemplatePage(currentPageIndex, {
-                          template: selectedTemplate,
-                          paperColor: selectedColor
-                        })
-                        setAddPageOpen(false)
-                      }}
-                      className="mt-3.5 w-full rounded-xl bg-[var(--accent)] py-2 text-[12px] font-semibold text-[var(--accent-fg)] hover:opacity-90"
-                    >
-                      Insert Template Page
-                    </button>
+                      title={c.label}
+                      onClick={() => setSelectedColor(c.hex)}
+                      className={`h-6.5 w-6.5 cursor-pointer rounded-full border border-[var(--border-strong)] ${
+                        selectedColor === c.hex
+                          ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  ))}
+                </div>
 
-                    <div className="my-2.5 h-px bg-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void insertTemplatePage(currentPageIndex, {
+                      template: selectedTemplate,
+                      paperColor: selectedColor
+                    })
+                    setAddPageOpen(false)
+                  }}
+                  className="mt-3.5 w-full cursor-pointer rounded-xl bg-[var(--accent)] py-2 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:opacity-90"
+                >
+                  Insert Template Page
+                </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddPageOpen(false)
-                        onOpenImportPages()
-                      }}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent-soft)]"
-                    >
-                      <FileUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      Import PDF / Image Pages...
-                    </button>
-                  </motion.div>
-                </Popover.Content>
-              </Popover.Portal>
-            )}
-          </AnimatePresence>
+                <div className="my-2.5 h-px bg-[var(--border-subtle)]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddPageOpen(false)
+                    onOpenImportPages()
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent-soft)]"
+                >
+                  <FileUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  Import PDF / Image Pages...
+                </button>
+              </Popover.Content>
+            </Popover.Portal>
+          )}
         </Popover.Root>
 
         {/* Distraction-Free "Hide" / "Show" Toggle */}
