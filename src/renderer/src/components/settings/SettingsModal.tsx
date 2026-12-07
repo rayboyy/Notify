@@ -100,7 +100,7 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
               initial={{ opacity: 0, scale: 0.96, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={TRANSITION_MODAL}
-              className="notify-glass flex h-[500px] w-full max-w-[680px] overflow-hidden rounded-2xl"
+              className="notify-material flex h-[540px] w-full max-w-[700px] overflow-hidden rounded-2xl shadow-2xl"
             >
               {/* Left Nav */}
               <div className="flex w-48 shrink-0 flex-col justify-between border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-3">
@@ -159,24 +159,48 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                           Surface Theme
                         </p>
                         <div className="grid grid-cols-2 gap-2">
-                          {THEME_META.map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => void setTheme(t.id)}
-                              className={`flex items-center justify-between rounded-xl border p-3 text-left ${
-                                settings.theme === t.id
-                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 hover:bg-[var(--bg-hover)]'
-                              }`}
-                            >
-                              <span className="font-medium text-[var(--text-primary)]">{t.label}</span>
-                              <span
-                                className="h-4 w-4 rounded-full border border-white/25"
-                                style={{ backgroundColor: t.swatches[0] }}
-                              />
-                            </button>
-                          ))}
+                          {THEME_META.map((t) => {
+                            const active = settings.theme === t.id
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => void setTheme(t.id)}
+                                className={`flex cursor-pointer items-center justify-between rounded-xl border p-2.5 text-left transition-colors ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <span
+                                    className="relative flex h-6 w-7 shrink-0 items-end justify-end overflow-hidden rounded-md p-[2px]"
+                                    style={{
+                                      backgroundColor: t.swatches[0],
+                                      boxShadow: t.isDark
+                                        ? 'inset 0 0 0 1px rgba(255,255,255,0.22)'
+                                        : 'inset 0 0 0 1px rgba(15,23,42,0.22)'
+                                    }}
+                                  >
+                                    <span
+                                      className="h-3.5 w-4 rounded-[2px]"
+                                      style={{ backgroundColor: t.swatches[1] }}
+                                    />
+                                    <span
+                                      className="absolute left-1 top-1 h-1.5 w-1.5 rounded-full"
+                                      style={{ backgroundColor: t.swatches[2] }}
+                                    />
+                                  </span>
+                                  <span className="truncate font-medium text-[var(--text-primary)]">
+                                    {t.label}
+                                  </span>
+                                </div>
+                                {active && (
+                                  <Check className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={2.5} />
+                                )}
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
 
@@ -211,24 +235,46 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                       </div>
 
                       <div>
-                        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                          Accent Color
-                        </p>
-                        <div className="flex flex-wrap gap-2.5">
-                          {ACCENT_META.map((a) => (
-                            <button
-                              key={a.id}
-                              type="button"
-                              title={a.label}
-                              onClick={() => void setAccent(a.id)}
-                              className={`h-7 w-7 rounded-full ${
-                                settings.accent === a.id
-                                  ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
-                                  : ''
-                              }`}
-                              style={{ backgroundColor: a.color }}
-                            />
-                          ))}
+                        <div className="mb-2 flex items-center justify-between">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                            Accent Color
+                          </p>
+                          <span className="text-[11.5px] font-semibold text-[var(--accent)]">
+                            {ACCENT_META.find((a) => a.id === settings.accent)?.label ?? 'Violet'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-2">
+                          {ACCENT_META.map((a) => {
+                            const active = settings.accent === a.id
+                            const isDarkTheme =
+                              THEME_META.find((t) => t.id === settings.theme)?.isDark ?? true
+                            const swatchHex = isDarkTheme ? a.color : a.lightColor
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                title={a.label}
+                                onClick={() => void setAccent(a.id)}
+                                className={`flex h-10 cursor-pointer items-center justify-center rounded-xl border transition-colors ${
+                                  active
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                <span
+                                  className="flex h-6 w-6 items-center justify-center rounded-full"
+                                  style={{
+                                    backgroundColor: swatchHex,
+                                    boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.18)'
+                                  }}
+                                >
+                                  {active && (
+                                    <Check className="h-3.5 w-3.5 text-white" strokeWidth={2.8} />
+                                  )}
+                                </span>
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
 

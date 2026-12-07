@@ -2,19 +2,25 @@ import { z } from 'zod'
 
 export const ThemeIdSchema = z.enum([
   'dark-studio',
+  'oled-black',
+  'midnight-nord',
+  'forest-pine',
   'light-paper',
   'warm-sepia',
-  'oled-black'
+  'matcha-cream',
+  'rose-quartz'
 ])
 
 export const AccentIdSchema = z.enum([
   'lavender',
-  'sky',
-  'mint',
-  'coral',
-  'amber',
   'indigo',
+  'sky',
+  'teal',
+  'mint',
   'emerald',
+  'amber',
+  'crimson',
+  'coral',
   'silver'
 ])
 
@@ -79,10 +85,14 @@ export type AppSettings = z.infer<typeof AppSettingsSchema>
 export type AppSettingsPatch = z.infer<typeof AppSettingsPatchSchema>
 
 export const THEME_BACKGROUNDS: Record<ThemeId, string> = {
-  'dark-studio': '#111114',
-  'light-paper': '#f6f6f3',
-  'warm-sepia': '#f2ebe0',
-  'oled-black': '#000000'
+  'dark-studio': '#121216',
+  'oled-black': '#000000',
+  'midnight-nord': '#0e1522',
+  'forest-pine': '#0d1613',
+  'light-paper': '#f2f2ee',
+  'warm-sepia': '#ede4d5',
+  'matcha-cream': '#e8efe8',
+  'rose-quartz': '#f3e9ec'
 }
 
 export const THEME_META: Array<{
@@ -95,30 +105,58 @@ export const THEME_META: Array<{
   {
     id: 'dark-studio',
     label: 'Dark Studio',
-    description: 'Soft matte charcoal with ambient glow',
-    swatches: ['#111114', '#18181d', '#f4f4f6'],
+    description: 'Soft matte charcoal for focused sessions',
+    swatches: ['#121216', '#1b1b21', '#f7f7fa'],
+    isDark: true
+  },
+  {
+    id: 'oled-black',
+    label: 'OLED Black',
+    description: 'True pitch-black canvas for AMOLED displays',
+    swatches: ['#000000', '#101014', '#ffffff'],
+    isDark: true
+  },
+  {
+    id: 'midnight-nord',
+    label: 'Midnight Nord',
+    description: 'Deep arctic slate-navy for late-night study',
+    swatches: ['#0e1522', '#172236', '#edf2f8'],
+    isDark: true
+  },
+  {
+    id: 'forest-pine',
+    label: 'Forest Pine',
+    description: 'Calming deep evergreen study desk',
+    swatches: ['#0d1613', '#15241f', '#ecf5f1'],
     isDark: true
   },
   {
     id: 'light-paper',
     label: 'Light Paper',
     description: 'Clean crisp paper surface for daytime',
-    swatches: ['#f6f6f3', '#ffffff', '#18181b'],
+    swatches: ['#f2f2ee', '#ffffff', '#111116'],
     isDark: false
   },
   {
     id: 'warm-sepia',
     label: 'Warm Sepia',
-    description: 'Low-glare warm tint for long reading',
-    swatches: ['#f2ebe0', '#faf5ec', '#2d2217'],
+    description: 'Low-glare warm parchment for long reading',
+    swatches: ['#ede4d5', '#fbf7ef', '#21170d'],
     isDark: false
   },
   {
-    id: 'oled-black',
-    label: 'OLED Black',
-    description: 'True pitch-black canvas for AMOLED displays',
-    swatches: ['#000000', '#0b0b0e', '#fafafa'],
-    isDark: true
+    id: 'matcha-cream',
+    label: 'Matcha Cream',
+    description: 'Soft botanical sage paper that rests the eyes',
+    swatches: ['#e8efe8', '#f6faf6', '#15241a'],
+    isDark: false
+  },
+  {
+    id: 'rose-quartz',
+    label: 'Rose Quartz',
+    description: 'Subtle warm editorial blush surface',
+    swatches: ['#f3e9ec', '#fcf7f8', '#26161c'],
+    isDark: false
   }
 ]
 
@@ -126,15 +164,18 @@ export const ACCENT_META: Array<{
   id: AccentId
   label: string
   color: string
+  lightColor: string
 }> = [
-  { id: 'lavender', label: 'Lavender', color: '#c4a7f7' },
-  { id: 'sky', label: 'Sky Blue', color: '#60a5fa' },
-  { id: 'mint', label: 'Mint Teal', color: '#34d399' },
-  { id: 'coral', label: 'Coral Rose', color: '#fb7185' },
-  { id: 'amber', label: 'Warm Amber', color: '#fbbf24' },
-  { id: 'indigo', label: 'Indigo', color: '#818cf8' },
-  { id: 'emerald', label: 'Emerald', color: '#10b981' },
-  { id: 'silver', label: 'Silver', color: '#e4e4e7' }
+  { id: 'lavender', label: 'Violet', color: '#8b5cf6', lightColor: '#6d28d9' },
+  { id: 'indigo', label: 'Royal Indigo', color: '#6366f1', lightColor: '#4338ca' },
+  { id: 'sky', label: 'Ocean Blue', color: '#3b82f6', lightColor: '#2563eb' },
+  { id: 'teal', label: 'Arctic Teal', color: '#14b8a6', lightColor: '#0d9488' },
+  { id: 'mint', label: 'Mint', color: '#34d399', lightColor: '#059669' },
+  { id: 'emerald', label: 'Emerald', color: '#10b981', lightColor: '#047857' },
+  { id: 'amber', label: 'Amber Gold', color: '#f59e0b', lightColor: '#b45309' },
+  { id: 'crimson', label: 'Crimson', color: '#ef4444', lightColor: '#dc2626' },
+  { id: 'coral', label: 'Rose', color: '#f43f5e', lightColor: '#e11d48' },
+  { id: 'silver', label: 'Graphite', color: '#a1a1aa', lightColor: '#27272a' }
 ]
 
 export const MATERIAL_META: Array<{

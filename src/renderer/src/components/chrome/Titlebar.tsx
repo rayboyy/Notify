@@ -18,7 +18,7 @@ import { toast } from 'sonner'
 import { ACCENT_META, THEME_META } from '@shared/settingsSchema'
 import type { WindowState } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
-import { SPRING_SNAPPY, TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { TRANSITION_POPOVER } from '@renderer/lib/motion'
 import { PomodoroPopover } from './PomodoroPopover'
 
 export function NotifyLogo({ size = 18 }: { size?: number }) {
@@ -158,105 +158,171 @@ export function Titlebar({
               <Popover.Portal forceMount>
                 <Popover.Content align="end" sideOffset={8} asChild>
                   <motion.div
-                    initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
                     transition={TRANSITION_POPOVER}
-                    className="notify-glass z-50 w-72 origin-top-right rounded-[var(--radius-menu)] p-3.5"
+                    className="notify-material z-50 w-[336px] origin-top-right rounded-2xl p-4 shadow-2xl"
                   >
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Surface Theme
-                    </p>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {THEME_META.map((t) => {
-                        const active = settings.theme === t.id
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => void setTheme(t.id)}
-                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[12px] font-medium transition-colors ${
-                              active
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <span
-                              className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/20"
-                              style={{ backgroundColor: t.swatches[0] }}
-                            />
-                            <span className="truncate">{t.label}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
+                    {(() => {
+                      const activeThemeMeta =
+                        THEME_META.find((t) => t.id === settings.theme) ?? THEME_META[0]
+                      const activeAccentMeta =
+                        ACCENT_META.find((a) => a.id === settings.accent) ?? ACCENT_META[0]
+                      return (
+                        <>
+                          {/* Surface Themes — 8 Curated Dark & Light Studio Themes */}
+                          <div className="mb-2.5 flex items-center justify-between">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                              Surface Theme
+                            </p>
+                            <span className="rounded-md bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                              {activeThemeMeta.label}
+                            </span>
+                          </div>
 
-                    <p className="mb-2 mt-3.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Accent Color
-                    </p>
-                    <div className="flex items-center justify-between gap-1">
-                      {ACCENT_META.map((a) => {
-                        const active = settings.accent === a.id
-                        return (
-                          <button
-                            key={a.id}
-                            type="button"
-                            title={a.label}
-                            aria-label={`Accent ${a.label}`}
-                            onClick={() => void setAccent(a.id)}
-                            className="relative flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110"
-                          >
-                            <span
-                              className="h-4.5 w-4.5 rounded-full"
-                              style={{ backgroundColor: a.color }}
-                            />
-                            {active && (
-                              <motion.span
-                                layoutId="titlebar-accent-ring"
-                                transition={SPRING_SNAPPY}
-                                className="absolute inset-0 rounded-full ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]"
-                              />
-                            )}
-                          </button>
-                        )
-                      })}
-                    </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {THEME_META.map((t) => {
+                              const active = settings.theme === t.id
+                              return (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => void setTheme(t.id)}
+                                  className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left text-[12px] font-medium transition-colors ${
+                                    active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  {/* Mini layered theme preview chip (canvas + surface + ink dot) */}
+                                  <span
+                                    className="relative flex h-5 w-6 shrink-0 items-end justify-end overflow-hidden rounded-[5px] p-[2px]"
+                                    style={{
+                                      backgroundColor: t.swatches[0],
+                                      boxShadow: t.isDark
+                                        ? 'inset 0 0 0 1px rgba(255,255,255,0.22)'
+                                        : 'inset 0 0 0 1px rgba(15,23,42,0.22)'
+                                    }}
+                                  >
+                                    <span
+                                      className="h-3 w-3.5 rounded-[2px]"
+                                      style={{ backgroundColor: t.swatches[1] }}
+                                    />
+                                    <span
+                                      className="absolute left-1 top-1 h-1.5 w-1.5 rounded-full"
+                                      style={{ backgroundColor: t.swatches[2] }}
+                                    />
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate">{t.label}</span>
+                                  {active && (
+                                    <Check
+                                      className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                      strokeWidth={2.5}
+                                    />
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
 
-                    <div className="mt-3.5 space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
-                      <button
-                        type="button"
-                        onClick={() => void setMica(!settings.useMicaBackdrop)}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <span>Windows 11 Mica Backdrop</span>
-                        <span
-                          className={`flex h-4 w-4 items-center justify-center rounded ${
-                            settings.useMicaBackdrop
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'border border-[var(--border-strong)]'
-                          }`}
-                        >
-                          {settings.useMicaBackdrop && <Check className="h-3 w-3" strokeWidth={2.5} />}
-                        </span>
-                      </button>
+                          {/* Accent Color — Zero-Jitter 5x2 Calibrated Grid */}
+                          <div className="mb-2.5 mt-4 flex items-center justify-between">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                              Accent Color
+                            </p>
+                            <span className="text-[11.5px] font-semibold text-[var(--accent)]">
+                              {activeAccentMeta.label}
+                            </span>
+                          </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void setReduceAnimations(!settings.reduceAnimations)}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <span>Reduce Animations</span>
-                        <span
-                          className={`flex h-4 w-4 items-center justify-center rounded ${
-                            settings.reduceAnimations
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'border border-[var(--border-strong)]'
-                          }`}
-                        >
-                          {settings.reduceAnimations && <Check className="h-3 w-3" strokeWidth={2.5} />}
-                        </span>
-                      </button>
-                    </div>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {ACCENT_META.map((a) => {
+                              const active = settings.accent === a.id
+                              const swatchHex = activeThemeMeta.isDark ? a.color : a.lightColor
+                              return (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  title={a.label}
+                                  aria-label={`Accent ${a.label}`}
+                                  onClick={() => void setAccent(a.id)}
+                                  className={`flex h-9 cursor-pointer items-center justify-center rounded-xl border transition-colors ${
+                                    active
+                                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                      : 'border-transparent bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                >
+                                  <span
+                                    className="flex h-6 w-6 items-center justify-center rounded-full"
+                                    style={{
+                                      backgroundColor: swatchHex,
+                                      boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.18)'
+                                    }}
+                                  >
+                                    {active && (
+                                      <Check
+                                        className="h-3.5 w-3.5 text-white drop-shadow-xs"
+                                        strokeWidth={2.8}
+                                      />
+                                    )}
+                                  </span>
+                                </button>
+                              )
+                            })}
+                          </div>
+
+                          {/* Clean Studio Pill Switches */}
+                          <div className="mt-4 space-y-1 border-t border-[var(--border-subtle)] pt-3">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={settings.useMicaBackdrop}
+                              onClick={() => void setMica(!settings.useMicaBackdrop)}
+                              className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                              <span>Windows 11 Mica Backdrop</span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  settings.useMicaBackdrop
+                                    ? 'bg-[var(--accent)]'
+                                    : 'bg-[var(--border-strong)]'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                                    settings.useMicaBackdrop ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={settings.reduceAnimations}
+                              onClick={() => void setReduceAnimations(!settings.reduceAnimations)}
+                              className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2 py-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                              <span>Reduce Animations</span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  settings.reduceAnimations
+                                    ? 'bg-[var(--accent)]'
+                                    : 'bg-[var(--border-strong)]'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                                    settings.reduceAnimations ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          </div>
+                        </>
+                      )
+                    })()}
                   </motion.div>
                 </Popover.Content>
               </Popover.Portal>
