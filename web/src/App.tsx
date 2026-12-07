@@ -136,12 +136,12 @@ export function App() {
             onClick={() => setActiveNav('features')}
             className="flex items-center gap-2.5 no-underline"
           >
-            <div
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-sm font-extrabold shadow-sm"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              N
-            </div>
+            <img
+              src="/logo.png"
+              alt="Notify logo"
+              className="h-9 w-9 shrink-0 object-contain select-none"
+              draggable={false}
+            />
             <div className="leading-tight">
               <div className="text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                 Notify
@@ -646,12 +646,12 @@ export function App() {
       >
         <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2.5">
-            <div
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-extrabold"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              N
-            </div>
+            <img
+              src="/logo.png"
+              alt="Notify logo"
+              className="h-7 w-7 shrink-0 object-contain select-none"
+              draggable={false}
+            />
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               Notify for Windows
             </span>

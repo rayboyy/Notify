@@ -92,12 +92,12 @@ export function HeroAppPreview() {
           }}
         >
           <div className="flex items-center gap-2.5">
-            <div
-              className="flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
-            >
-              N
-            </div>
+            <img
+              src="/logo.png"
+              alt="Notify"
+              className="h-5 w-5 shrink-0 object-contain select-none"
+              draggable={false}
+            />
             <span className="text-xs font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               Notify
             </span>

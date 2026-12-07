@@ -19,36 +19,20 @@ import { ACCENT_META, THEME_META } from '@shared/settingsSchema'
 import type { WindowState } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { TRANSITION_POPOVER } from '@renderer/lib/motion'
+import notifyLogoPng from '@renderer/assets/logo.png'
 import { PomodoroPopover } from './PomodoroPopover'
 
-export function NotifyLogo({ size = 18 }: { size?: number }) {
+export function NotifyLogo({ size = 20 }: { size?: number }) {
   return (
-    <svg
+    <img
+      src={notifyLogoPng}
+      alt="Notify"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect
-        x="3"
-        y="3"
-        width="18"
-        height="18"
-        rx="5"
-        fill="var(--accent-soft)"
-        stroke="var(--accent)"
-        strokeWidth="1.6"
-      />
-      <path
-        d="M8.2 15.8V8.4L15.8 15.6V8.2"
-        stroke="var(--accent)"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+      draggable={false}
+      style={{ width: size, height: size }}
+      className="shrink-0 object-contain select-none"
+    />
   )
 }
 
@@ -94,7 +78,7 @@ export function Titlebar({
       {/* Left: Brand + Active Vault Pill */}
       <div className="flex min-w-0 items-center gap-2.5">
         <div className="flex items-center gap-2">
-          <NotifyLogo size={18} />
+          <NotifyLogo size={20} />
           <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
             Notify
           </span>

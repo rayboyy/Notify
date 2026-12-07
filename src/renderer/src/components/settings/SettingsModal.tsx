@@ -20,6 +20,7 @@ import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { useToolStore } from '@renderer/stores/toolStore'
 import { TRANSITION_MODAL } from '@renderer/lib/motion'
+import { NotifyLogo } from '@renderer/components/chrome/Titlebar'
 
 interface SettingsModalProps {
   open: boolean
@@ -419,9 +420,12 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
 
                   {tab === 'about' && (
                     <div className="space-y-3 text-[var(--text-secondary)]">
-                      <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
-                        Notify for Windows · v1.0.0
-                      </h3>
+                      <div className="flex items-center gap-3">
+                        <NotifyLogo size={36} />
+                        <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                          Notify for Windows · v1.0.0
+                        </h3>
+                      </div>
                       <p className="leading-relaxed">
                         100% local-first Windows PDF library, notebook organizer, and digital ink
                         studio. Zero database, zero cloud accounts, zero paywalls.
