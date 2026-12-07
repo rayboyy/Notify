@@ -8,11 +8,12 @@ import {
   Bold,
   Copy,
   CopyPlus,
-  GripHorizontal,
   Italic,
   Minimize2,
+  Minus,
   Pause,
   Play,
+  Plus,
   Scissors,
   StickyNote,
   Trash2,
@@ -78,22 +79,26 @@ export function setCopiedImage(item: Omit<ImageItem, 'id'> | null): void {
 }
 
 /* ============================================================================
-   1. TEXT BOX NODE (4-Corner Scaling + Local Windows Fonts + Bidirectional RTL)
+   1. TEXT BOX NODE (Stylus-Friendly Drag Header, 4-Corner Handles & Material Bar)
    ============================================================================ */
 
 function TextBoxNode({
   item,
   zoom,
+  interactive,
   onUpdate,
   onDelete
 }: {
   item: TextBoxItem
   zoom: number
+  interactive: boolean
   onUpdate: (patch: Partial<TextBoxItem>) => void
   onDelete: () => void
 }) {
-  const [focused, setFocused] = useState(false)
+  const [selected, setSelected] = useState(false)
   const [localFonts, setLocalFonts] = useState<string[]>([])
+  const nodeRef = useRef<HTMLDivElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const dragRef = useRef<{
     mode: 'move' | 'nw' | 'ne' | 'sw' | 'se'
     sx: number
@@ -104,9 +109,55 @@ function TextBoxNode({
     oh: number
   } | null>(null)
 
+  // Immediately deselect & lock whenever leaving Select/Lasso mode (e.g. clicking Pen)
+  useEffect(() => {
+    if (!interactive) {
+      setSelected(false)
+      textareaRef.current?.blur()
+    }
+  }, [interactive])
+
+  // Auto-select when newly inserted via dock
+  useEffect(() => {
+    const onSelectObj = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string }>).detail
+      if (detail?.id === item.id) {
+        setSelected(true)
+        requestAnimationFrame(() => textareaRef.current?.focus())
+      } else {
+        setSelected(false)
+      }
+    }
+    window.addEventListener('notify:select-object', onSelectObj)
+    return () => window.removeEventListener('notify:select-object', onSelectObj)
+  }, [item.id])
+
+  // Auto-deselect on Escape, tool change, or clicking outside the TextBox
+  useEffect(() => {
+    if (!selected) return
+    const onDeselect = () => {
+      setSelected(false)
+      textareaRef.current?.blur()
+    }
+    const onWindowDown = (e: PointerEvent) => {
+      if (nodeRef.current && !nodeRef.current.contains(e.target as Node)) {
+        setSelected(false)
+      }
+    }
+    window.addEventListener('notify:deselect-objects', onDeselect)
+    window.addEventListener('pointerdown', onWindowDown, true)
+    return () => {
+      window.removeEventListener('notify:deselect-objects', onDeselect)
+      window.removeEventListener('pointerdown', onWindowDown, true)
+    }
+  }, [selected])
+
   const startDrag = (mode: 'move' | 'nw' | 'ne' | 'sw' | 'se') => (e: React.PointerEvent) => {
+    if (!interactive) return
     e.stopPropagation()
+    e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
+    setSelected(true)
     dragRef.current = {
       mode,
       sx: e.clientX,
@@ -128,16 +179,16 @@ function TextBoxNode({
     if (d.mode === 'move') {
       onUpdate({ x: Math.round(d.ox + dx), y: Math.round(d.oy + dy) })
     } else if (d.mode === 'se') {
-      onUpdate({ w: Math.max(90, Math.round(d.ow + dx)), h: Math.max(40, Math.round(d.oh + dy)) })
+      onUpdate({ w: Math.max(120, Math.round(d.ow + dx)), h: Math.max(52, Math.round(d.oh + dy)) })
     } else if (d.mode === 'sw') {
-      const nextW = Math.max(90, Math.round(d.ow - dx))
-      onUpdate({ x: Math.round(d.ox + (d.ow - nextW)), w: nextW, h: Math.max(40, Math.round(d.oh + dy)) })
+      const nextW = Math.max(120, Math.round(d.ow - dx))
+      onUpdate({ x: Math.round(d.ox + (d.ow - nextW)), w: nextW, h: Math.max(52, Math.round(d.oh + dy)) })
     } else if (d.mode === 'ne') {
-      const nextH = Math.max(40, Math.round(d.oh - dy))
-      onUpdate({ y: Math.round(d.oy + (d.oh - nextH)), w: Math.max(90, Math.round(d.ow + dx)), h: nextH })
+      const nextH = Math.max(52, Math.round(d.oh - dy))
+      onUpdate({ y: Math.round(d.oy + (d.oh - nextH)), w: Math.max(120, Math.round(d.ow + dx)), h: nextH })
     } else if (d.mode === 'nw') {
-      const nextW = Math.max(90, Math.round(d.ow - dx))
-      const nextH = Math.max(40, Math.round(d.oh - dy))
+      const nextW = Math.max(120, Math.round(d.ow - dx))
+      const nextH = Math.max(52, Math.round(d.oh - dy))
       onUpdate({
         x: Math.round(d.ox + (d.ow - nextW)),
         y: Math.round(d.oy + (d.oh - nextH)),
@@ -168,50 +219,53 @@ function TextBoxNode({
     }
   }
 
+  const showControls = interactive && selected
+
   return (
     <div
+      ref={nodeRef}
       style={{
         left: item.x * zoom,
         top: item.y * zoom,
         width: item.w * zoom,
         minHeight: item.h * zoom,
-        zIndex: focused ? 40 : item.zIndex
+        zIndex: showControls ? 45 : item.zIndex
       }}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (!interactive) return
+        e.stopPropagation()
+        setSelected(true)
+      }}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
-      onFocus={() => setFocused(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setFocused(false)
-        }
-      }}
-      className={`pointer-events-auto absolute rounded-lg transition-shadow ${
-        focused
-          ? 'ring-2 ring-[var(--accent)]'
-          : 'hover:ring-1 hover:ring-[var(--accent)]/60'
+      onPointerCancel={endDrag}
+      className={`absolute rounded-xl transition-shadow ${
+        interactive ? 'pointer-events-auto' : 'pointer-events-none'
+      } ${
+        showControls
+          ? 'ring-2 ring-[var(--accent)] shadow-[0_8px_24px_-10px_rgba(0,0,0,0.28)]'
+          : interactive
+            ? 'hover:ring-1 hover:ring-[var(--accent)]/60'
+            : ''
       }`}
     >
-      {/* Floating Format Ribbon when Focused */}
-      {focused && (
+      {/* Spacious Stylus-Friendly Material Formatting Toolbar (ONLY when selected in Select mode) */}
+      {showControls && (
         <div
-          onMouseDown={(e) => e.preventDefault()}
-          className="notify-glass absolute -top-11 left-0 z-50 flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] whitespace-nowrap"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => {
+            if (!(e.target instanceof HTMLSelectElement) && !(e.target instanceof HTMLOptionElement)) {
+              e.preventDefault()
+            }
+          }}
+          style={{ touchAction: 'none' }}
+          className="notify-material absolute -top-[58px] left-0 z-50 flex items-center gap-1.5 rounded-2xl px-2.5 py-1.5 whitespace-nowrap shadow-xl"
         >
-          <button
-            type="button"
-            onPointerDown={startDrag('move')}
-            title="Drag Text Box"
-            className="cursor-grab rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] active:cursor-grabbing"
-          >
-            <GripHorizontal className="h-3.5 w-3.5" />
-          </button>
-
+          {/* Font Family Selector */}
           <select
             value={item.fontFamily}
             onChange={(e) => onUpdate({ fontFamily: e.target.value })}
-            onMouseDown={(e) => e.stopPropagation()}
-            className="max-w-[115px] rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] text-[var(--text-primary)]"
+            className="h-8 min-w-[138px] max-w-[165px] cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[12.5px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           >
             {DEFAULT_FONTS.map((f) => (
               <option key={f.label} value={f.value}>
@@ -230,44 +284,74 @@ function TextBoxNode({
               type="button"
               onClick={() => void handleLoadWindowsFonts()}
               title="Load locally installed Windows fonts"
-              className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+              className="flex h-8 cursor-pointer items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-[11.5px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--bg-hover)]"
             >
               +Win
             </button>
           )}
 
-          <input
-            type="number"
-            min={10}
-            max={72}
-            value={item.fontSize}
-            onMouseDown={(e) => e.stopPropagation()}
-            onChange={(e) => onUpdate({ fontSize: Math.max(10, Math.min(72, Number(e.target.value) || 14)) })}
-            className="w-11 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1 py-0.5 text-center font-mono text-[11px] text-[var(--text-primary)]"
-          />
+          {/* Stylus-Friendly Font Size Stepper (- 16 +) */}
+          <div className="flex h-8 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            <button
+              type="button"
+              onClick={() => onUpdate({ fontSize: Math.max(10, item.fontSize - 2) })}
+              title="Decrease font size"
+              className="flex h-full w-8 cursor-pointer items-center justify-center rounded-l-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Minus className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </button>
+            <span className="min-w-[28px] text-center text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+              {item.fontSize}
+            </span>
+            <button
+              type="button"
+              onClick={() => onUpdate({ fontSize: Math.min(72, item.fontSize + 2) })}
+              title="Increase font size"
+              className="flex h-full w-8 cursor-pointer items-center justify-center rounded-r-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </button>
+          </div>
 
+          <span className="mx-0.5 h-5 w-px bg-[var(--border-subtle)]" />
+
+          {/* Large 32x32px Stylus-Friendly Style Toggles */}
           <button
             type="button"
             onClick={() => onUpdate({ bold: !item.bold })}
-            className={`rounded p-1 ${item.bold ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
+            title="Bold"
+            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+              item.bold
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
           >
-            <Bold className="h-3.5 w-3.5" />
+            <Bold className="h-4 w-4" strokeWidth={2.2} />
           </button>
           <button
             type="button"
             onClick={() => onUpdate({ italic: !item.italic })}
-            className={`rounded p-1 ${item.italic ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
+            title="Italic"
+            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+              item.italic
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
           >
-            <Italic className="h-3.5 w-3.5" />
+            <Italic className="h-4 w-4" strokeWidth={2.2} />
           </button>
           <button
             type="button"
             onClick={() => onUpdate({ underline: !item.underline })}
-            className={`rounded p-1 ${item.underline ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}`}
+            title="Underline"
+            className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+              item.underline
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
           >
-            <Underline className="h-3.5 w-3.5" />
+            <Underline className="h-4 w-4" strokeWidth={2.2} />
           </button>
-
           <button
             type="button"
             onClick={() =>
@@ -275,38 +359,60 @@ function TextBoxNode({
                 align: item.align === 'left' ? 'center' : item.align === 'center' ? 'right' : 'left'
               })
             }
-            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            title="Text Alignment"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             {item.align === 'center' ? (
-              <AlignCenter className="h-3.5 w-3.5" />
+              <AlignCenter className="h-4 w-4" strokeWidth={2} />
             ) : item.align === 'right' ? (
-              <AlignRight className="h-3.5 w-3.5" />
+              <AlignRight className="h-4 w-4" strokeWidth={2} />
             ) : (
-              <AlignLeft className="h-3.5 w-3.5" />
+              <AlignLeft className="h-4 w-4" strokeWidth={2} />
             )}
           </button>
 
-          <div className="flex items-center gap-0.5 px-1">
-            {TEXT_COLORS.map((hex) => (
-              <button
-                key={hex}
-                type="button"
-                onClick={() => onUpdate({ color: hex })}
-                className="h-3.5 w-3.5 rounded-full border border-white/25"
-                style={{ backgroundColor: hex }}
-              />
-            ))}
+          <span className="mx-0.5 h-5 w-px bg-[var(--border-subtle)]" />
+
+          {/* Crisp Ringed Color Swatches (White clearly visible on light surfaces!) */}
+          <div className="flex items-center gap-1.5 px-1">
+            {TEXT_COLORS.map((hex) => {
+              const active = item.color.toLowerCase() === hex.toLowerCase()
+              const isLight = hex === '#f4f4f6'
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onUpdate({ color: hex })}
+                  title={hex}
+                  className={`h-5 w-5 cursor-pointer rounded-full transition-transform hover:scale-115 ${
+                    active ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]' : ''
+                  }`}
+                  style={{
+                    backgroundColor: hex,
+                    boxShadow: isLight
+                      ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.35)'
+                      : 'inset 0 0 0 1px rgba(255, 255, 255, 0.18)'
+                  }}
+                />
+              )
+            })}
           </div>
+
+          <span className="mx-0.5 h-5 w-px bg-[var(--border-subtle)]" />
 
           <button
             type="button"
             onClick={() =>
               onUpdate({
-                bgColor: item.bgColor === 'transparent' ? 'rgba(20, 20, 26, 0.78)' : 'transparent'
+                bgColor: item.bgColor === 'transparent' ? 'rgba(20, 20, 26, 0.82)' : 'transparent'
               })
             }
             title="Toggle card background"
-            className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            className={`flex h-8 cursor-pointer items-center rounded-lg px-2.5 text-[11.5px] font-semibold transition-colors ${
+              item.bgColor !== 'transparent'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
           >
             BG
           </button>
@@ -315,18 +421,35 @@ function TextBoxNode({
             type="button"
             onClick={onDelete}
             title="Delete Text Box"
-            className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-rose-500 transition-colors hover:bg-rose-500/15"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-4 w-4" strokeWidth={2} />
           </button>
+        </div>
+      )}
+
+      {/* Full-Width Stylus-Friendly Top Drag Bar (grab anywhere along top to move cleanly!) */}
+      {showControls && (
+        <div
+          onPointerDown={startDrag('move')}
+          style={{ touchAction: 'none' }}
+          title="Drag anywhere on this bar to move Text Box"
+          className="flex h-7 w-full cursor-grab items-center justify-center rounded-t-[10px] border-b border-[var(--accent)]/25 bg-[var(--accent)]/12 select-none active:cursor-grabbing"
+        >
+          <span className="h-1 w-10 rounded-full bg-[var(--accent)]/65" />
         </div>
       )}
 
       {/* Editable Textarea (supports clean Enter newlines & RTL/LTR auto direction) */}
       <textarea
+        ref={textareaRef}
         dir="auto"
         value={item.text}
-        placeholder="Type note..."
+        readOnly={!interactive}
+        placeholder={showControls ? 'Type note...' : ''}
+        onFocus={() => {
+          if (interactive) setSelected(true)
+        }}
         onChange={(e) => onUpdate({ text: e.target.value })}
         style={{
           fontFamily: item.fontFamily,
@@ -337,27 +460,33 @@ function TextBoxNode({
           textAlign: item.align,
           color: item.color,
           backgroundColor: item.bgColor,
-          minHeight: item.h * zoom
+          minHeight: Math.max(36, item.h * zoom - (showControls ? 28 : 0))
         }}
-        className="block h-full w-full resize-none rounded-lg px-2 py-1.5 leading-snug outline-none placeholder:text-[var(--text-muted)]/60"
+        className={`block h-full w-full resize-none px-2.5 py-2 leading-snug outline-none placeholder:text-[var(--text-muted)]/60 ${
+          showControls ? 'rounded-b-[10px]' : 'rounded-xl'
+        }`}
       />
 
-      {/* 4 Intuitive Corner Scaling Handles (matching Noteastic v1.11!) */}
-      {focused &&
+      {/* Large Stylus-Friendly 4-Corner Resize Handles (28x28px hit zone, 14x14px crisp dot) */}
+      {showControls &&
         (['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
           <div
             key={corner}
             onPointerDown={startDrag(corner)}
-            className={`absolute h-2.5 w-2.5 rounded-full border border-[var(--bg-canvas)] bg-[var(--accent)] ${
+            style={{ touchAction: 'none' }}
+            title="Drag corner to resize"
+            className={`absolute z-20 flex h-7 w-7 items-center justify-center ${
               corner === 'nw'
-                ? '-left-1.5 -top-1.5 cursor-nwse-resize'
+                ? '-left-3.5 -top-3.5 cursor-nwse-resize'
                 : corner === 'ne'
-                  ? '-right-1.5 -top-1.5 cursor-nesw-resize'
+                  ? '-right-3.5 -top-3.5 cursor-nesw-resize'
                   : corner === 'sw'
-                    ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
-                    : '-bottom-1.5 -right-1.5 cursor-nwse-resize'
+                    ? '-bottom-3.5 -left-3.5 cursor-nesw-resize'
+                    : '-bottom-3.5 -right-3.5 cursor-nwse-resize'
             }`}
-          />
+          >
+            <span className="h-3.5 w-3.5 rounded-full border-2 border-white bg-[var(--accent)] shadow-md" />
+          </div>
         ))}
     </div>
   )
@@ -370,16 +499,48 @@ function TextBoxNode({
 function MathBoxNode({
   item,
   zoom,
+  interactive,
   onUpdate,
   onDelete
 }: {
   item: MathBoxItem
   zoom: number
+  interactive: boolean
   onUpdate: (patch: Partial<MathBoxItem>) => void
   onDelete: () => void
 }) {
   const [editing, setEditing] = useState(false)
+  const nodeRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{ sx: number; sy: number; ox: number; oy: number } | null>(null)
+
+  useEffect(() => {
+    if (!interactive) setEditing(false)
+  }, [interactive])
+
+  useEffect(() => {
+    const onSelectObj = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string }>).detail
+      setEditing(detail?.id === item.id)
+    }
+    window.addEventListener('notify:select-object', onSelectObj)
+    return () => window.removeEventListener('notify:select-object', onSelectObj)
+  }, [item.id])
+
+  useEffect(() => {
+    if (!editing) return
+    const onDeselect = () => setEditing(false)
+    const onWindowDown = (e: PointerEvent) => {
+      if (nodeRef.current && !nodeRef.current.contains(e.target as Node)) {
+        setEditing(false)
+      }
+    }
+    window.addEventListener('notify:deselect-objects', onDeselect)
+    window.addEventListener('pointerdown', onWindowDown, true)
+    return () => {
+      window.removeEventListener('notify:deselect-objects', onDeselect)
+      window.removeEventListener('pointerdown', onWindowDown, true)
+    }
+  }, [editing])
 
   const html = useMemo(() => {
     try {
@@ -393,14 +554,19 @@ function MathBoxNode({
     }
   }, [item.displayMode, item.latex])
 
+  const showEditor = interactive && editing
+
   return (
     <div
+      ref={nodeRef}
       style={{
         left: item.x * zoom,
         top: item.y * zoom,
-        zIndex: editing ? 45 : item.zIndex
+        zIndex: showEditor ? 45 : item.zIndex,
+        touchAction: interactive ? 'none' : undefined
       }}
       onPointerDown={(e) => {
+        if (!interactive) return
         e.stopPropagation()
         if (editing) return
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -419,26 +585,31 @@ function MathBoxNode({
         dragRef.current = null
       }}
       onDoubleClick={(e) => {
+        if (!interactive) return
         e.stopPropagation()
         setEditing(true)
       }}
-      className="pointer-events-auto absolute"
+      className={`absolute ${interactive ? 'pointer-events-auto' : 'pointer-events-none'}`}
     >
       <div
-        onClick={() => setEditing(true)}
+        onClick={() => {
+          if (interactive) setEditing(true)
+        }}
         style={{ color: item.color, fontSize: `${item.fontSize * zoom}px` }}
-        className={`cursor-pointer rounded-xl px-3 py-1.5 transition-all ${
-          editing
-            ? 'bg-[var(--bg-glass)] ring-2 ring-[var(--accent)]'
-            : 'hover:bg-[var(--bg-hover)] hover:ring-1 hover:ring-[var(--accent)]/60'
+        className={`rounded-xl px-3 py-1.5 transition-all ${
+          showEditor
+            ? 'cursor-pointer bg-[var(--bg-surface)] ring-2 ring-[var(--accent)]'
+            : interactive
+              ? 'cursor-grab hover:bg-[var(--bg-hover)] hover:ring-1 hover:ring-[var(--accent)]/60 active:cursor-grabbing'
+              : ''
         }`}
         dangerouslySetInnerHTML={{ __html: html }}
       />
 
-      {editing && (
+      {showEditor && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="notify-glass absolute left-0 top-full z-50 mt-2 w-80 rounded-2xl p-3.5 text-[12px]"
+          className="notify-material absolute left-0 top-full z-50 mt-2 w-80 rounded-2xl p-3.5 text-[12px] shadow-xl"
         >
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -509,14 +680,18 @@ function MathBoxNode({
 function StickyNoteNode({
   item,
   zoom,
+  interactive,
   onUpdate,
   onDelete
 }: {
   item: StickyNoteItem
   zoom: number
+  interactive: boolean
   onUpdate: (patch: Partial<StickyNoteItem>) => void
   onDelete: () => void
 }) {
+  const [selected, setSelected] = useState(false)
+  const nodeRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
     mode: 'move' | 'resize'
     sx: number
@@ -528,9 +703,40 @@ function StickyNoteNode({
   } | null>(null)
   const isDarkNote = item.color === '#27272a'
 
+  useEffect(() => {
+    if (!interactive) setSelected(false)
+  }, [interactive])
+
+  useEffect(() => {
+    const onSelectObj = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string }>).detail
+      setSelected(detail?.id === item.id)
+    }
+    window.addEventListener('notify:select-object', onSelectObj)
+    return () => window.removeEventListener('notify:select-object', onSelectObj)
+  }, [item.id])
+
+  useEffect(() => {
+    if (!selected) return
+    const onDeselect = () => setSelected(false)
+    const onWindowDown = (e: PointerEvent) => {
+      if (nodeRef.current && !nodeRef.current.contains(e.target as Node)) {
+        setSelected(false)
+      }
+    }
+    window.addEventListener('notify:deselect-objects', onDeselect)
+    window.addEventListener('pointerdown', onWindowDown, true)
+    return () => {
+      window.removeEventListener('notify:deselect-objects', onDeselect)
+      window.removeEventListener('pointerdown', onWindowDown, true)
+    }
+  }, [selected])
+
   const startDrag = (mode: 'move' | 'resize') => (e: React.PointerEvent) => {
+    if (!interactive) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
+    setSelected(true)
     dragRef.current = {
       mode,
       sx: e.clientX,
@@ -561,20 +767,31 @@ function StickyNoteNode({
     }
   }
 
+  const showControls = interactive && selected
+
   if (item.collapsed) {
     return (
       <button
         type="button"
-        style={{ left: item.x * zoom, top: item.y * zoom, backgroundColor: item.color, zIndex: item.zIndex }}
-        onPointerDown={startDrag('move')}
-        onPointerMove={onMove}
+        style={{
+          left: item.x * zoom,
+          top: item.y * zoom,
+          backgroundColor: item.color,
+          zIndex: item.zIndex,
+          touchAction: interactive ? 'none' : undefined
+        }}
+        onPointerDown={interactive ? startDrag('move') : undefined}
+        onPointerMove={interactive ? onMove : undefined}
         onPointerUp={() => (dragRef.current = null)}
         onClick={(e) => {
+          if (!interactive) return
           e.stopPropagation()
           onUpdate({ collapsed: false })
         }}
         title="Expand Sticky Note"
-        className="pointer-events-auto absolute flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 shadow-md ring-1 ring-black/15 transition-transform hover:scale-105"
+        className={`absolute flex h-9 items-center gap-1.5 rounded-full px-3 shadow-md ring-1 ring-black/15 transition-transform ${
+          interactive ? 'pointer-events-auto cursor-pointer hover:scale-105' : 'pointer-events-none'
+        }`}
       >
         <StickyNote className={`h-4 w-4 ${isDarkNote ? 'text-white' : 'text-neutral-800'}`} />
         <span className={`max-w-[90px] truncate text-[11px] font-semibold ${isDarkNote ? 'text-white' : 'text-neutral-800'}`}>
@@ -586,86 +803,102 @@ function StickyNoteNode({
 
   return (
     <div
+      ref={nodeRef}
       style={{
         left: item.x * zoom,
         top: item.y * zoom,
         width: Math.max(180, item.w) * zoom,
         height: Math.max(130, item.h) * zoom,
         backgroundColor: item.color,
-        zIndex: item.zIndex
+        zIndex: showControls ? 42 : item.zIndex
       }}
-      onPointerDown={(e) => e.stopPropagation()}
-      className="group/sticky pointer-events-auto absolute flex flex-col overflow-hidden rounded-2xl shadow-[0_10px_26px_-8px_rgba(0,0,0,0.28)] ring-1 ring-black/12"
+      onPointerDown={(e) => {
+        if (!interactive) return
+        e.stopPropagation()
+        setSelected(true)
+      }}
+      className={`group/sticky absolute flex flex-col overflow-hidden rounded-2xl shadow-[0_10px_26px_-8px_rgba(0,0,0,0.28)] ${
+        interactive ? 'pointer-events-auto' : 'pointer-events-none'
+      } ${showControls ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-black/12'}`}
     >
-      {/* Minimal Header (color dots fade in cleanly on hover) */}
-      <div
-        onPointerDown={startDrag('move')}
-        onPointerMove={onMove}
-        onPointerUp={() => (dragRef.current = null)}
-        className="flex h-8 shrink-0 cursor-grab items-center justify-between px-3 active:cursor-grabbing"
-      >
-        <div className="flex items-center gap-1.5 opacity-45 transition-opacity group-hover/sticky:opacity-100">
-          {['#fef3c7', '#dcfce7', '#e0e7ff', '#fce7f3', '#e0f2fe', '#27272a'].map((hex) => (
+      {/* Header Controls — ONLY visible in Select/Lasso mode */}
+      {interactive && (
+        <div
+          onPointerDown={startDrag('move')}
+          onPointerMove={onMove}
+          onPointerUp={() => (dragRef.current = null)}
+          style={{ touchAction: 'none' }}
+          className="flex h-9 shrink-0 cursor-grab items-center justify-between px-3 active:cursor-grabbing"
+        >
+          <div className="flex items-center gap-1.5">
+            {['#fef3c7', '#dcfce7', '#e0e7ff', '#fce7f3', '#e0f2fe', '#27272a'].map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onUpdate({ color: hex })}
+                className={`h-4 w-4 cursor-pointer rounded-full border border-black/20 transition-transform hover:scale-115 ${
+                  item.color === hex ? 'ring-1 ring-black/50 ring-offset-1' : ''
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
             <button
-              key={hex}
               type="button"
               onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => onUpdate({ color: hex })}
-              className={`h-3.5 w-3.5 cursor-pointer rounded-full border border-black/20 transition-transform hover:scale-115 ${
-                item.color === hex ? 'ring-1 ring-black/50 ring-offset-1' : ''
-              }`}
-              style={{ backgroundColor: hex }}
-            />
-          ))}
+              onClick={() => onUpdate({ collapsed: true })}
+              title="Minimize to Pill"
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-black/10 ${isDarkNote ? 'text-white/85' : 'text-neutral-700'}`}
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onDelete}
+              title="Delete Note"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-rose-600 hover:bg-black/10"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover/sticky:opacity-100">
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onUpdate({ collapsed: true })}
-            title="Minimize to Pill"
-            className={`cursor-pointer rounded-md p-1 hover:bg-black/10 ${isDarkNote ? 'text-white/85' : 'text-neutral-700'}`}
-          >
-            <Minimize2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={onDelete}
-            title="Delete Note"
-            className="cursor-pointer rounded-md p-1 text-rose-600 hover:bg-black/10"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+      )}
 
       <textarea
         dir="auto"
         value={item.text}
+        readOnly={!interactive}
         onChange={(e) => onUpdate({ text: e.target.value })}
-        placeholder="Write a quick note..."
-        className={`min-h-0 flex-1 resize-none bg-transparent px-3.5 pb-4 pt-1 text-[13.5px] font-medium leading-relaxed outline-none ${
+        placeholder={interactive ? 'Write a quick note...' : ''}
+        className={`min-h-0 flex-1 resize-none bg-transparent px-3.5 pb-4 text-[13.5px] font-medium leading-relaxed outline-none ${
+          interactive ? 'pt-1' : 'pt-3.5'
+        } ${
           isDarkNote
             ? 'text-zinc-100 placeholder:text-zinc-400'
             : 'text-neutral-900 placeholder:text-neutral-600/60'
         }`}
       />
 
-      {/* Smooth Bottom-Right Corner Resize Handle */}
-      <div
-        onPointerDown={startDrag('resize')}
-        onPointerMove={onMove}
-        onPointerUp={() => (dragRef.current = null)}
-        title="Drag to resize note"
-        className="absolute bottom-0 right-0 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 opacity-40 transition-opacity hover:opacity-100"
-      >
-        <span
-          className={`h-2.5 w-2.5 rounded-br-sm border-b-2 border-r-2 ${
-            isDarkNote ? 'border-white/70' : 'border-neutral-700/70'
-          }`}
-        />
-      </div>
+      {/* Large Stylus-Friendly Bottom-Right Corner Resize Handle (ONLY in Select mode) */}
+      {interactive && (
+        <div
+          onPointerDown={startDrag('resize')}
+          onPointerMove={onMove}
+          onPointerUp={() => (dragRef.current = null)}
+          style={{ touchAction: 'none' }}
+          title="Drag to resize note"
+          className="absolute bottom-0 right-0 flex h-8 w-8 cursor-nwse-resize items-end justify-end p-2 opacity-60 transition-opacity hover:opacity-100"
+        >
+          <span
+            className={`h-3 w-3 rounded-br-sm border-b-2 border-r-2 ${
+              isDarkNote ? 'border-white/80' : 'border-neutral-700/80'
+            }`}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -682,6 +915,7 @@ function ImageNode({
   relDir,
   notebookId,
   zoom,
+  interactive,
   onUpdate,
   onDuplicate,
   onTransferToPage,
@@ -692,6 +926,7 @@ function ImageNode({
   relDir: string
   notebookId: string
   zoom: number
+  interactive: boolean
   onUpdate: (patch: Partial<ImageItem>) => void
   onDuplicate: () => void
   onTransferToPage: (targetPageId: string, nextX: number, nextY: number) => void
@@ -715,6 +950,23 @@ function ImageNode({
 
   const url = buildAssetUrl(relDir, notebookId, 'assets', item.assetFileName)
 
+  useEffect(() => {
+    if (!interactive) {
+      setSelected(false)
+      setGhostPos(null)
+      dragRef.current = null
+    }
+  }, [interactive])
+
+  useEffect(() => {
+    const onSelectObj = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: string }>).detail
+      setSelected(detail?.id === item.id)
+    }
+    window.addEventListener('notify:select-object', onSelectObj)
+    return () => window.removeEventListener('notify:select-object', onSelectObj)
+  }, [item.id])
+
   // Auto-deselect whenever user starts writing, selects a non-lasso tool, presses Escape, or clicks outside!
   useEffect(() => {
     if (!selected) return
@@ -733,14 +985,12 @@ function ImageNode({
   }, [selected])
 
   const selectThisImage = () => {
+    if (!interactive) return
     setSelected(true)
-    // Shift dock cleanly to Lasso when selecting an image so user can freely edit/undo/switch back to Pen!
-    if (useToolStore.getState().activeTool !== 'lasso') {
-      useToolStore.getState().setActiveToolSilent('lasso')
-    }
   }
 
   const startDrag = (mode: 'move' | ResizeCorner) => (e: React.PointerEvent) => {
+    if (!interactive) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     selectThisImage()
@@ -771,10 +1021,11 @@ function ImageNode({
           top: item.y * zoom,
           width: wPx,
           height: hPx,
-          zIndex: selected ? 45 : item.zIndex,
-          opacity: ghostPos ? 0.18 : 1
+          zIndex: interactive && selected ? 45 : item.zIndex,
+          opacity: ghostPos ? 0.18 : 1,
+          touchAction: interactive ? 'none' : undefined
         }}
-        onPointerDown={startDrag('move')}
+        onPointerDown={interactive ? startDrag('move') : undefined}
         onPointerMove={(e) => {
           const d = dragRef.current
           if (!d) return
@@ -859,10 +1110,12 @@ function ImageNode({
           e.stopPropagation()
           selectThisImage()
         }}
-        className={`pointer-events-auto absolute cursor-move select-none ${
-          selected && !ghostPos
+        className={`absolute select-none ${
+          interactive ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
+        } ${
+          interactive && selected && !ghostPos
             ? 'ring-2 ring-[var(--accent)]'
-            : !ghostPos
+            : interactive && !ghostPos
               ? 'hover:ring-1 hover:ring-[var(--accent)]/60'
               : ''
         }`}
@@ -875,12 +1128,13 @@ function ImageNode({
           className="h-full w-full object-contain"
         />
 
-        {selected && !ghostPos && (
+        {interactive && selected && !ghostPos && (
           <>
             {/* Screenshot-Exact Floating Action Pill: Cut | Copy | Duplicate | Delete */}
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="notify-material absolute -top-12 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl px-2 py-1.5"
+              style={{ touchAction: 'none' }}
+              className="notify-material absolute -top-13 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-xl px-2 py-1.5 shadow-xl"
             >
               <button
                 type="button"
@@ -891,7 +1145,7 @@ function ImageNode({
                   onDelete()
                   toast.success('Image cut (Ctrl+V to paste)')
                 }}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Scissors className="h-4 w-4" strokeWidth={1.9} />
               </button>
@@ -904,7 +1158,7 @@ function ImageNode({
                   setCopiedImage(rest)
                   toast.success('Image copied (Ctrl+V to paste)')
                 }}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Copy className="h-4 w-4" strokeWidth={1.9} />
               </button>
@@ -913,7 +1167,7 @@ function ImageNode({
                 type="button"
                 title="Duplicate Image"
                 onClick={onDuplicate}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <CopyPlus className="h-4 w-4" strokeWidth={1.9} />
               </button>
@@ -924,29 +1178,31 @@ function ImageNode({
                 type="button"
                 title="Delete Image"
                 onClick={onDelete}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-rose-500 transition-colors hover:bg-rose-500/15"
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-rose-500 transition-colors hover:bg-rose-500/15"
               >
                 <Trash2 className="h-4 w-4" strokeWidth={1.9} />
               </button>
             </div>
 
-            {/* 4-Corner Smooth Resize Handles */}
-            <div
-              onPointerDown={startDrag('nw')}
-              className="absolute -left-2 -top-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
-            />
-            <div
-              onPointerDown={startDrag('ne')}
-              className="absolute -right-2 -top-2 h-4 w-4 cursor-nesw-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
-            />
-            <div
-              onPointerDown={startDrag('sw')}
-              className="absolute -bottom-2 -left-2 h-4 w-4 cursor-nesw-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
-            />
-            <div
-              onPointerDown={startDrag('se')}
-              className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-white bg-[var(--accent)] shadow-md"
-            />
+            {/* Large Stylus-Friendly 4-Corner Smooth Resize Handles */}
+            {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+              <div
+                key={corner}
+                onPointerDown={startDrag(corner)}
+                style={{ touchAction: 'none' }}
+                className={`absolute z-20 flex h-7 w-7 items-center justify-center ${
+                  corner === 'nw'
+                    ? '-left-3.5 -top-3.5 cursor-nwse-resize'
+                    : corner === 'ne'
+                      ? '-right-3.5 -top-3.5 cursor-nesw-resize'
+                      : corner === 'sw'
+                        ? '-bottom-3.5 -left-3.5 cursor-nesw-resize'
+                        : '-bottom-3.5 -right-3.5 cursor-nwse-resize'
+                }`}
+              >
+                <span className="h-3.5 w-3.5 rounded-full border-2 border-white bg-[var(--accent)] shadow-md" />
+              </div>
+            ))}
           </>
         )}
       </div>
@@ -1097,7 +1353,9 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
   const mutatePage = useAnnotationStore((s) => s.mutatePage)
   const activeTool = useToolStore((s) => s.activeTool)
   const activeColor = useToolStore((s) => s.activeColor)
-  const selectTool = useToolStore((s) => s.selectTool)
+  // Objects can ONLY be selected, moved, resized, or edited in Select/Lasso (or Text) mode!
+  // Switching back to Pen/Highlighter/Eraser/etc. immediately deselects & locks all objects.
+  const isSelectMode = activeTool === 'lasso' || activeTool === 'text'
 
   // Clicking anywhere when Text tool is active creates a fresh editable TextBox right there!
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1105,15 +1363,16 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.round((e.clientX - rect.left) / zoom)
     const y = Math.round((e.clientY - rect.top) / zoom)
+    const id = `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     const item: TextBoxItem = {
-      id: `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id,
       x,
       y,
-      w: 240,
-      h: 56,
+      w: 300,
+      h: 96,
       text: '',
       fontFamily: '"Plus Jakarta Sans Variable", sans-serif',
-      fontSize: 15,
+      fontSize: 16,
       bold: false,
       italic: false,
       underline: false,
@@ -1126,7 +1385,10 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
       ...prev,
       textBoxes: [...prev.textBoxes, item]
     }))
-    selectTool('pan')
+    useToolStore.getState().setActiveToolSilent('lasso')
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+    })
   }
 
   return (
@@ -1144,6 +1406,7 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
           relDir={relDir}
           notebookId={notebookId}
           zoom={zoom}
+          interactive={isSelectMode}
           onUpdate={(patch) =>
             mutatePage(pageId, (prev) => ({
               ...prev,
@@ -1197,6 +1460,7 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
           key={tb.id}
           item={tb}
           zoom={zoom}
+          interactive={isSelectMode}
           onUpdate={(patch) =>
             mutatePage(pageId, (prev) => ({
               ...prev,
@@ -1217,6 +1481,7 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
           key={mb.id}
           item={mb}
           zoom={zoom}
+          interactive={isSelectMode}
           onUpdate={(patch) =>
             mutatePage(pageId, (prev) => ({
               ...prev,
@@ -1237,6 +1502,7 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
           key={sn.id}
           item={sn}
           zoom={zoom}
+          interactive={isSelectMode}
           onUpdate={(patch) =>
             mutatePage(pageId, (prev) => ({
               ...prev,

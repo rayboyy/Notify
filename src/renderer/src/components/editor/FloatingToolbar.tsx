@@ -212,21 +212,40 @@ export function FloatingToolbar() {
     selectTool(id)
   }
 
+  const handleToggleRuler = () => {
+    const turningOn = !useToolStore.getState().ruler.visible
+    toggleRuler()
+    if (turningOn) {
+      useToolStore.getState().setActiveToolSilent('lasso')
+    }
+    setOpenFlyout(null)
+  }
+
+  const handleToggleProtractor = () => {
+    const turningOn = !useToolStore.getState().protractor.visible
+    toggleProtractor()
+    if (turningOn) {
+      useToolStore.getState().setActiveToolSilent('lasso')
+    }
+    setOpenFlyout(null)
+  }
+
   const insertTextBoxQuick = () => {
     if (!currentPage) return
     const isDarkBg =
       currentPage.kind === 'template' &&
       (currentPage.paperColor || '#1b1b22').toLowerCase() !== '#ffffff'
+    const id = `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     mutatePage(currentPage.id, (prev) => ({
       ...prev,
       textBoxes: [
         ...prev.textBoxes,
         {
-          id: `tb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          id,
           x: 72,
           y: 120 + (prev.textBoxes.length % 5) * 32,
-          w: 260,
-          h: 68,
+          w: 300,
+          h: 96,
           text: '',
           fontFamily: '"Plus Jakarta Sans Variable", "Segoe UI Variable", sans-serif',
           fontSize: 16,
@@ -240,7 +259,11 @@ export function FloatingToolbar() {
         }
       ]
     }))
+    useToolStore.getState().setActiveToolSilent('lasso')
     setOpenFlyout(null)
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+    })
   }
 
   const insertMathBoxQuick = () => {
@@ -248,12 +271,13 @@ export function FloatingToolbar() {
     const isDarkBg =
       currentPage.kind === 'template' &&
       (currentPage.paperColor || '#1b1b22').toLowerCase() !== '#ffffff'
+    const id = `mb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     mutatePage(currentPage.id, (prev) => ({
       ...prev,
       mathBoxes: [
         ...prev.mathBoxes,
         {
-          id: `mb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          id,
           x: 88,
           y: 150 + (prev.mathBoxes.length % 4) * 44,
           latex: '\\ce{Zn(s) + Cu^{2+}(aq) -> Zn^{2+}(aq) + Cu(s)}',
@@ -264,18 +288,23 @@ export function FloatingToolbar() {
         }
       ]
     }))
+    useToolStore.getState().setActiveToolSilent('lasso')
     setOpenFlyout(null)
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+    })
     toast.success('Inserted Math & Chemistry equation (click to edit)')
   }
 
   const insertStickyQuick = () => {
     if (!currentPage) return
+    const id = `sn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     mutatePage(currentPage.id, (prev) => ({
       ...prev,
       stickyNotes: [
         ...prev.stickyNotes,
         {
-          id: `sn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          id,
           x: 280,
           y: 110 + (prev.stickyNotes.length % 4) * 36,
           w: 260,
@@ -287,7 +316,11 @@ export function FloatingToolbar() {
         }
       ]
     }))
+    useToolStore.getState().setActiveToolSilent('lasso')
     setOpenFlyout(null)
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+    })
   }
 
   const insertImageFile = async (file: File) => {
@@ -326,12 +359,13 @@ export function FloatingToolbar() {
         new Uint8Array(buf),
         ext
       )
+      const id = `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
       mutatePage(currentPage.id, (prev) => ({
         ...prev,
         images: [
           ...prev.images,
           {
-            id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            id,
             x: 96,
             y: 120,
             w,
@@ -343,6 +377,10 @@ export function FloatingToolbar() {
           }
         ]
       }))
+      useToolStore.getState().setActiveToolSilent('lasso')
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+      })
       toast.success('Image pasted onto page')
     } catch {
       toast.error('Could not insert image')
@@ -432,18 +470,23 @@ export function FloatingToolbar() {
       const internalImg = getCopiedImage()
       if (internalImg && currentPage) {
         e.preventDefault()
+        const id = `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
         mutatePage(currentPage.id, (prev) => ({
           ...prev,
           images: [
             ...prev.images,
             {
               ...internalImg,
-              id: `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              id,
               x: internalImg.x + 20,
               y: internalImg.y + 20
             }
           ]
         }))
+        useToolStore.getState().setActiveToolSilent('lasso')
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id } }))
+        })
         toast.success('Pasted image onto page')
       }
     }
@@ -487,8 +530,8 @@ export function FloatingToolbar() {
         else if (key === 'm') insertMathBoxQuick()
         else if (key === 'n') insertStickyQuick()
         else if (key === 'k') handleSelectTool('laser')
-        else if (key === 'r') toggleRuler()
-        else if (key === 'g') toggleProtractor()
+        else if (key === 'r') handleToggleRuler()
+        else if (key === 'g') handleToggleProtractor()
         else if (key === 'v') handleSelectTool('pan')
         else if (key === 'escape') {
           setOpenFlyout(null)
@@ -547,7 +590,7 @@ export function FloatingToolbar() {
     { id: 'eraser', label: 'Eraser', shortcut: 'E', Icon: Eraser, hasMenu: true },
     { id: 'line', label: 'Line', shortcut: 'L', Icon: Minus },
     { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes, hasMenu: true },
-    { id: 'lasso', label: 'Lasso', shortcut: 'A', Icon: Lasso, hasMenu: true },
+    { id: 'lasso', label: 'Select / Lasso', shortcut: 'A', Icon: Lasso, hasMenu: true },
     { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: LaserPointerIcon as unknown as typeof PenTool },
     { id: 'pan', label: 'Pan', shortcut: 'V', Icon: Hand }
   ]
@@ -1254,10 +1297,7 @@ export function FloatingToolbar() {
               <div className="space-y-0.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    toggleRuler()
-                    setOpenFlyout(null)
-                  }}
+                  onClick={handleToggleRuler}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium transition-colors ${
                     ruler.visible
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -1273,10 +1313,7 @@ export function FloatingToolbar() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    toggleProtractor()
-                    setOpenFlyout(null)
-                  }}
+                  onClick={handleToggleProtractor}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 font-medium transition-colors ${
                     protractor.visible
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'

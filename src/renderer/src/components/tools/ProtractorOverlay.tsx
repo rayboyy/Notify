@@ -7,9 +7,11 @@ interface ProtractorOverlayProps {
 }
 
 export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
+  const activeTool = useToolStore((s) => s.activeTool)
   const protractor = useToolStore((s) => s.protractor)
   const setProtractor = useToolStore((s) => s.setProtractor)
   const toggleProtractor = useToolStore((s) => s.toggleProtractor)
+  const isSelectMode = activeTool === 'lasso'
 
   const dragRef = useRef<{
     mode: 'move' | 'rotate' | 'resize'
@@ -27,6 +29,7 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
   const size = rPx * 2
 
   const startDrag = (mode: 'move' | 'rotate' | 'resize') => (e: React.PointerEvent) => {
+    if (!isSelectMode) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -73,11 +76,12 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
         top: protractor.y * zoom,
         width: size,
         height: size,
-        transform: `translate(-50%, -50%) rotate(${protractor.angleDeg}deg)`
+        transform: `translate(-50%, -50%) rotate(${protractor.angleDeg}deg)`,
+        touchAction: isSelectMode ? 'none' : undefined
       }}
-      onPointerDown={startDrag('move')}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
+      onPointerDown={isSelectMode ? startDrag('move') : undefined}
+      onPointerMove={isSelectMode ? onPointerMove : undefined}
+      onPointerUp={isSelectMode ? onPointerUp : undefined}
       className="pointer-events-none absolute z-20 select-none"
     >
       <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full overflow-visible">
@@ -87,15 +91,23 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
             cx={rPx}
             cy={rPx}
             r={rPx}
-            className="pointer-events-auto cursor-grab fill-[var(--bg-surface)] stroke-[var(--accent)] active:cursor-grabbing"
-            fillOpacity={0.86}
+            className={`fill-[var(--bg-surface)] stroke-[var(--accent)] ${
+              isSelectMode
+                ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+                : 'pointer-events-none'
+            }`}
+            fillOpacity={isSelectMode ? 0.86 : 0.78}
             strokeWidth={2.2}
           />
         ) : (
           <path
             d={`M 0 ${rPx} A ${rPx} ${rPx} 0 0 1 ${size} ${rPx} Z`}
-            className="pointer-events-auto cursor-grab fill-[var(--bg-surface)] stroke-[var(--accent)] active:cursor-grabbing"
-            fillOpacity={0.88}
+            className={`fill-[var(--bg-surface)] stroke-[var(--accent)] ${
+              isSelectMode
+                ? 'pointer-events-auto cursor-grab active:cursor-grabbing'
+                : 'pointer-events-none'
+            }`}
+            fillOpacity={isSelectMode ? 0.88 : 0.78}
             strokeWidth={2.2}
           />
         )}
@@ -157,47 +169,53 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
         />
       </svg>
 
-      {/* Center Control Pill */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        style={{ left: rPx, top: rPx - 28, transform: 'translate(-50%, -50%)' }}
-        className="pointer-events-auto absolute flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] font-bold text-[var(--text-primary)] shadow-md tabular-nums"
-      >
-        <button
-          type="button"
-          onClick={() => setProtractor({ fullCircle: !protractor.fullCircle })}
-          title="Toggle 180° / 360° Protractor"
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)]"
-        >
-          <Circle className="h-3.5 w-3.5 text-[var(--accent)]" />
-          {protractor.fullCircle ? '360°' : '180°'}
-        </button>
-        <button
-          type="button"
-          onPointerDown={startDrag('rotate')}
-          title="Drag to rotate baseline"
-          className="cursor-ew-resize rounded p-1 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={toggleProtractor}
-          title="Close Protractor"
-          className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      {/* Center Control Pill & Resize Handle — ONLY visible in Select/Lasso mode */}
+      {isSelectMode && (
+        <>
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left: rPx, top: rPx - 28, transform: 'translate(-50%, -50%)' }}
+            className="pointer-events-auto absolute flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] font-bold text-[var(--text-primary)] shadow-md tabular-nums"
+          >
+            <button
+              type="button"
+              onClick={() => setProtractor({ fullCircle: !protractor.fullCircle })}
+              title="Toggle 180° / 360° Protractor"
+              className="flex h-7 cursor-pointer items-center gap-1 rounded px-2 hover:bg-[var(--bg-hover)]"
+            >
+              <Circle className="h-3.5 w-3.5 text-[var(--accent)]" />
+              {protractor.fullCircle ? '360°' : '180°'}
+            </button>
+            <button
+              type="button"
+              onPointerDown={startDrag('rotate')}
+              title="Drag to rotate baseline"
+              className="flex h-7 w-7 cursor-ew-resize items-center justify-center rounded text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+            >
+              <RotateCw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleProtractor}
+              title="Close Protractor"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
 
-      {/* Right Rim Resize Handle */}
-      <button
-        type="button"
-        onPointerDown={startDrag('resize')}
-        title="Drag to resize Protractor radius"
-        style={{ left: size, top: rPx, transform: 'translate(-50%, -50%)' }}
-        className="pointer-events-auto absolute h-4.5 w-4.5 cursor-ew-resize rounded-full border-2 border-[var(--bg-canvas)] bg-[var(--accent)] shadow-md"
-      />
+          {/* Stylus-Friendly Right Rim Resize Handle */}
+          <button
+            type="button"
+            onPointerDown={startDrag('resize')}
+            title="Drag to resize Protractor radius"
+            style={{ left: size, top: rPx, transform: 'translate(-50%, -50%)', touchAction: 'none' }}
+            className="pointer-events-auto absolute flex h-8 w-8 cursor-ew-resize items-center justify-center"
+          >
+            <span className="h-4 w-4 rounded-full border-2 border-white bg-[var(--accent)] shadow-md" />
+          </button>
+        </>
+      )}
     </div>
   )
 }

@@ -16,9 +16,11 @@ function snapAngle(deg: number): number {
 }
 
 export function RulerOverlay({ zoom }: RulerOverlayProps) {
+  const activeTool = useToolStore((s) => s.activeTool)
   const ruler = useToolStore((s) => s.ruler)
   const setRuler = useToolStore((s) => s.setRuler)
   const toggleRuler = useToolStore((s) => s.toggleRuler)
+  const isSelectMode = activeTool === 'lasso'
 
   const dragRef = useRef<{
     mode: 'move' | 'rotate'
@@ -36,6 +38,7 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
   const tickCount = Math.floor(ruler.length / 8)
 
   const onBodyPointerDown = (e: React.PointerEvent) => {
+    if (!isSelectMode) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -49,6 +52,7 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
   }
 
   const onRotatePointerDown = (e: React.PointerEvent) => {
+    if (!isSelectMode) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -97,13 +101,18 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
         top: ruler.y * zoom,
         width: pxW,
         height: pxH,
-        transform: `translate(-50%, -50%) rotate(${ruler.angleDeg}deg)`
+        transform: `translate(-50%, -50%) rotate(${ruler.angleDeg}deg)`,
+        touchAction: isSelectMode ? 'none' : undefined
       }}
-      onPointerDown={onBodyPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onWheel={onWheel}
-      className="pointer-events-auto absolute z-20 flex cursor-grab select-none items-center justify-center rounded-xl border-2 border-[var(--accent)] bg-[var(--bg-surface)]/92 shadow-xl active:cursor-grabbing"
+      onPointerDown={isSelectMode ? onBodyPointerDown : undefined}
+      onPointerMove={isSelectMode ? onPointerMove : undefined}
+      onPointerUp={isSelectMode ? onPointerUp : undefined}
+      onWheel={isSelectMode ? onWheel : undefined}
+      className={`absolute z-20 flex select-none items-center justify-center rounded-xl border-2 bg-[var(--bg-surface)]/92 shadow-xl ${
+        isSelectMode
+          ? 'pointer-events-auto cursor-grab border-[var(--accent)] active:cursor-grabbing'
+          : 'pointer-events-none border-[var(--accent)]/60 opacity-90'
+      }`}
     >
       {/* Top & bottom crisp ruler millimeter/centimeter ticks + bold readable numbers */}
       <svg className="pointer-events-none absolute inset-0 h-full w-full" preserveAspectRatio="none">
@@ -132,26 +141,30 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
         })}
       </svg>
 
-      {/* Center Angle Readout + Rotate & Close Controls */}
+      {/* Center Angle Readout + Rotate & Close Controls (Controls only appear in Select/Lasso mode) */}
       <div className="relative z-10 flex items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1 text-[13px] font-bold text-[var(--text-primary)] shadow-md tabular-nums">
         <span>{ruler.angleDeg.toFixed(1)}°</span>
-        <button
-          type="button"
-          onPointerDown={onRotatePointerDown}
-          title="Drag to rotate (or scroll mousewheel)"
-          className="cursor-ew-resize rounded-md p-1 text-[var(--accent)] hover:bg-[var(--bg-hover)]"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={toggleRuler}
-          title="Close Ruler"
-          className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        {isSelectMode && (
+          <>
+            <button
+              type="button"
+              onPointerDown={onRotatePointerDown}
+              title="Drag to rotate (or scroll mousewheel)"
+              className="flex h-7 w-7 cursor-ew-resize items-center justify-center rounded-md text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+            >
+              <RotateCw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={toggleRuler}
+              title="Close Ruler"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </>
+        )}
       </div>
     </div>
   )
