@@ -195,53 +195,65 @@ export function FolderCard({
               type="button"
               onClick={(e) => e.stopPropagation()}
               aria-label={`Actions for ${folder.name}`}
-              className="mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+              className="group/btn flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--accent-soft)] data-[state=open]:text-[var(--accent)]"
             >
-              <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
+              <ChevronDown
+                className="h-3.5 w-3.5 transition-transform duration-150 group-data-[state=open]/btn:rotate-180"
+                strokeWidth={2.2}
+              />
             </button>
           </DropdownMenu.Trigger>
 
           <DropdownMenu.Portal>
             <DropdownMenu.Content
               align="end"
-              sideOffset={6}
+              sideOffset={8}
               onClick={(e) => e.stopPropagation()}
-              className="notify-glass z-50 min-w-[180px] rounded-xl p-1.5 text-[12px] text-[var(--text-primary)]"
+              className="notify-material notify-menu-animated z-50 min-w-[214px] rounded-2xl p-1.5 text-[13px] text-[var(--text-primary)] shadow-2xl outline-none"
             >
+              <div className="mb-1 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5 pb-2 pt-1.5">
+                <span className="max-w-[134px] truncate text-[12px] font-semibold text-[var(--text-primary)]">
+                  {folder.name}
+                </span>
+                <span className="shrink-0 rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Folder
+                </span>
+              </div>
+
               <DropdownMenu.Item
                 onSelect={onOpen}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)]"
               >
-                <FolderOpen className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <FolderOpen className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
                 Open Folder
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={onEdit}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)]"
               >
-                <Palette className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <Palette className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
                 Rename &amp; Customize
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={onMove}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)]"
               >
-                <FolderInput className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <FolderInput className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
                 Move to Folder...
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={onReveal}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 outline-none hover:bg-[var(--bg-hover)]"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)]"
               >
-                <FolderOpen className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <FolderOpen className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
                 Reveal in Explorer
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
               <DropdownMenu.Item
                 onSelect={onDelete}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-rose-400 outline-none hover:bg-rose-500/15"
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 font-medium text-rose-500 outline-none transition-colors data-[highlighted]:bg-rose-500/12"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" strokeWidth={1.85} />
                 Move to Trash
               </DropdownMenu.Item>
             </DropdownMenu.Content>

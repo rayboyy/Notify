@@ -46,6 +46,41 @@ body {
   box-shadow: var(--shadow-float);
 }
 
+/* Crisp Radix Dropdown / Context Menu open & close animations (zero blur at rest) */
+@keyframes notify-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes notify-menu-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+}
+
+.notify-menu-animated {
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, top right);
+}
+
+.notify-menu-animated[data-state="open"] {
+  animation: notify-menu-in 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.notify-menu-animated[data-state="closed"] {
+  animation: notify-menu-out 110ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
 /* Crisp tabular numerals for counters, timestamps, zoom %, and ruler readouts */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
