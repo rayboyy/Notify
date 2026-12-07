@@ -662,64 +662,74 @@ export function FloatingToolbar() {
         <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
         {/* Pinned Color Swatches Rack (Tap once to select; tap active '⌄' swatch again to change its color!) */}
-        <div className="flex max-w-[260px] items-center gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {colorSwatches.map((hex, idx) => {
-            const active = currentColor.toLowerCase() === hex.toLowerCase()
-            const light = isLightHex(hex)
-            return (
-              <button
-                key={`${hex}-${idx}`}
-                type="button"
-                onClick={() => {
-                  if (active) {
-                    // 2nd tap on active pinned swatch opens palette to change THIS exact slot!
-                    if (openFlyout === 'color' && editingSwatchIdx === idx) {
-                      setOpenFlyout(null)
-                      setEditingSwatchIdx(null)
+        <div className="flex items-center gap-1.5">
+          <div
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > 0 && e.currentTarget.scrollWidth > e.currentTarget.clientWidth) {
+                e.preventDefault()
+                e.currentTarget.scrollLeft += e.deltaY
+              }
+            }}
+            className="flex max-w-[320px] items-center gap-2 overflow-x-auto px-1.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {colorSwatches.map((hex, idx) => {
+              const active = currentColor.toLowerCase() === hex.toLowerCase()
+              const light = isLightHex(hex)
+              return (
+                <button
+                  key={`${hex}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    if (active) {
+                      // 2nd tap on active pinned swatch opens palette to change THIS exact slot!
+                      if (openFlyout === 'color' && editingSwatchIdx === idx) {
+                        setOpenFlyout(null)
+                        setEditingSwatchIdx(null)
+                      } else {
+                        setEditingSwatchIdx(idx)
+                        setCustomHex(hex)
+                        setOpenFlyout('color')
+                      }
                     } else {
-                      setEditingSwatchIdx(idx)
-                      setCustomHex(hex)
-                      setOpenFlyout('color')
+                      selectColor(hex)
+                      if (openFlyout === 'color') {
+                        setOpenFlyout(null)
+                        setEditingSwatchIdx(null)
+                      }
                     }
-                  } else {
-                    selectColor(hex)
-                    if (openFlyout === 'color') {
-                      setOpenFlyout(null)
-                      setEditingSwatchIdx(null)
-                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    removeColorSwatch(hex)
+                  }}
+                  title={
+                    active
+                      ? `${hex} — Click again to change this pinned color (Right-click to remove)`
+                      : `${hex} — Click to use (Right-click to remove)`
                   }
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  removeColorSwatch(hex)
-                }}
-                title={
-                  active
-                    ? `${hex} — Click again to change this pinned color (Right-click to remove)`
-                    : `${hex} — Click to use (Right-click to remove)`
-                }
-                aria-label={`Pinned color ${idx + 1}: ${hex}`}
-                className={`relative flex h-[27px] w-[27px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
-                  active
-                    ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
-                    : ''
-                }`}
-                style={{
-                  backgroundColor: hex,
-                  boxShadow: light
-                    ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.28)'
-                    : 'inset 0 0 0 1px rgba(255, 255, 255, 0.16)'
-                }}
-              >
-                {active && (
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 ${light ? 'text-neutral-900' : 'text-white'}`}
-                    strokeWidth={2.75}
-                  />
-                )}
-              </button>
-            )
-          })}
+                  aria-label={`Pinned color ${idx + 1}: ${hex}`}
+                  className={`relative flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-shadow ${
+                    active
+                      ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
+                      : 'hover:ring-2 hover:ring-[var(--border-strong)] hover:ring-offset-1 hover:ring-offset-[var(--bg-material)]'
+                  }`}
+                  style={{
+                    backgroundColor: hex,
+                    boxShadow: light
+                      ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.28)'
+                      : 'inset 0 0 0 1px rgba(255, 255, 255, 0.16)'
+                  }}
+                >
+                  {active && (
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 ${light ? 'text-neutral-900' : 'text-white'}`}
+                      strokeWidth={2.75}
+                    />
+                  )}
+                </button>
+              )
+            })}
+          </div>
 
           <button
             type="button"
@@ -733,7 +743,7 @@ export function FloatingToolbar() {
             }}
             title="Pin a New Color to Dock"
             aria-label="Custom colors"
-            className={`flex h-[27px] w-[27px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-dashed transition-colors ${
+            className={`flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-dashed transition-colors ${
               openFlyout === 'color' && editingSwatchIdx === null
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
