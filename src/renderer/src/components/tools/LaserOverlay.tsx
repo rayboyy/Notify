@@ -10,6 +10,11 @@ interface LaserTrail {
   points: LaserPoint[]
   /** Timestamp when the user lifted the pen; null while actively drawing */
   releasedAt: number | null
+  /** Creation timestamp so trails always expire and never accumulate forever */
+  createdAt: number
+  /** Cached Path2D so fading trails never re-smooth or re-allocate every frame */
+  cachedPath: Path2D | null
+  cachedLen: number
 }
 
 interface LaserOverlayProps {
@@ -21,6 +26,10 @@ interface LaserOverlayProps {
 const HOLD_DURATION_MS = 950
 /** Smooth cubic fade-out duration after the hold period */
 const FADE_DURATION_MS = 850
+/** Hard safety limits so continuous laser use can never lag or exhaust memory */
+const MAX_ACTIVE_TRAILS = 12
+const MAX_POINTS_PER_TRAIL = 360
+const MAX_TRAIL_HOLD_AGE_MS = 4500
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '')
@@ -98,6 +107,9 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const pointerDownRef = useRef(false)
   const rafRef = useRef<number | null>(null)
 
+  const renderLoopActiveRef = useRef(false)
+  const ensureLoopRef = useRef<() => void>(() => {})
+
   const isActive = activeTool === 'laser'
 
   useEffect(() => {
@@ -106,19 +118,26 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       activeTrailRef.current = null
       cursorRef.current = null
       pointerDownRef.current = false
+      renderLoopActiveRef.current = false
       return
     }
 
     const canvas = canvasRef.current
     if (!canvas) return
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const desiredDpr = Math.min(window.devicePixelRatio || 1, 2)
+    const maxEdge = Math.max(width * desiredDpr, height * desiredDpr)
+    const dpr = maxEdge > 2048 ? desiredDpr * (2048 / maxEdge) : desiredDpr
     canvas.width = Math.max(1, Math.round(width * dpr))
     canvas.height = Math.max(1, Math.round(height * dpr))
     const [r, g, b] = hexToRgb(laserColor)
 
     const renderFrame = () => {
+      rafRef.current = null
       const ctx = canvas.getContext('2d', { alpha: true })
-      if (!ctx) return
+      if (!ctx) {
+        renderLoopActiveRef.current = false
+        return
+      }
       const now = performance.now()
 
       // Keep trails alive while actively drawing or within HOLD + FADE window
@@ -138,12 +157,16 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
 
-      // 1. Render unified glowing neon-tube beam (outer bloom -> vivid tube -> crisp white core)
+      // 1. Render unified glowing neon-tube beam using zero-cost layered strokes (NO shadowBlur GPU stall!)
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
 
       for (const trail of alive) {
-        const path = buildSmoothPath(trail.points)
+        if (trail.cachedLen !== trail.points.length || !trail.cachedPath) {
+          trail.cachedPath = buildSmoothPath(trail.points)
+          trail.cachedLen = trail.points.length
+        }
+        const path = trail.cachedPath
         if (!path) continue
 
         let alpha = 1
@@ -158,18 +181,20 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         if (alpha <= 0.01) continue
 
         ctx.save()
-        ctx.globalAlpha = alpha
 
-        // Pass 1: Soft luminous neon outer bloom
-        ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.92)`
-        ctx.shadowBlur = 12
-        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.85)`
-        ctx.lineWidth = 6.2
+        // Pass 1a: Wide soft outer bloom (replaces GPU-heavy shadowBlur with O(1) translucent stroke)
+        ctx.globalAlpha = alpha * 0.16
+        ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`
+        ctx.lineWidth = 14
+        ctx.stroke(path)
+
+        // Pass 1b: Inner luminous halo
+        ctx.globalAlpha = alpha * 0.34
+        ctx.lineWidth = 8.8
         ctx.stroke(path)
 
         // Pass 2: Saturated crisp neon jacket
-        ctx.shadowBlur = 0
-        ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`
+        ctx.globalAlpha = alpha
         ctx.lineWidth = 4.8
         ctx.stroke(path)
 
@@ -207,12 +232,28 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         ctx.fill()
       }
 
-      rafRef.current = requestAnimationFrame(renderFrame)
+      // Pause the rAF loop automatically when completely idle to save CPU/GPU
+      if (alive.length > 0 || cursorRef.current !== null) {
+        rafRef.current = requestAnimationFrame(renderFrame)
+      } else {
+        renderLoopActiveRef.current = false
+      }
     }
 
-    rafRef.current = requestAnimationFrame(renderFrame)
+    ensureLoopRef.current = () => {
+      if (!renderLoopActiveRef.current) {
+        renderLoopActiveRef.current = true
+        rafRef.current = requestAnimationFrame(renderFrame)
+      }
+    }
+
+    ensureLoopRef.current()
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      renderLoopActiveRef.current = false
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
   }, [height, isActive, laserColor, width])
 
@@ -230,17 +271,30 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
 
       if (pointerDownRef.current) {
         if (!activeTrailRef.current) {
-          const fresh: LaserTrail = { points: [], releasedAt: null }
+          const fresh: LaserTrail = {
+            points: [],
+            releasedAt: null,
+            createdAt: performance.now(),
+            cachedPath: null,
+            cachedLen: 0
+          }
           activeTrailRef.current = fresh
           trailsRef.current.push(fresh)
+          if (trailsRef.current.length > MAX_ACTIVE_TRAILS) {
+            trailsRef.current.shift()
+          }
         }
         const pts = activeTrailRef.current.points
         const last = pts[pts.length - 1]
-        if (!last || Math.hypot(x - last.x, y - last.y) >= 2.0) {
+        if (!last || Math.hypot(x - last.x, y - last.y) >= 2.5) {
           pts.push({ x, y })
+          if (pts.length > MAX_POINTS_PER_TRAIL) {
+            pts.splice(0, pts.length - MAX_POINTS_PER_TRAIL)
+          }
         }
       }
     }
+    ensureLoopRef.current()
   }
 
   const releaseTrail = () => {
@@ -253,6 +307,7 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       }
     }
     activeTrailRef.current = null
+    ensureLoopRef.current()
   }
 
   return (
@@ -267,16 +322,31 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         const rect = e.currentTarget.getBoundingClientRect()
         const x = e.clientX - rect.left
         const y = e.clientY - rect.top
+        const now = performance.now()
         cursorRef.current = { x, y }
-        // Keep any still-bright trails paused while drawing a multi-stroke callout/doodle!
+        // Keep recent trails paused briefly while drawing a multi-stroke callout, but always expire old ones
         for (const t of trailsRef.current) {
-          if (t.releasedAt !== null && performance.now() - t.releasedAt < HOLD_DURATION_MS) {
+          if (
+            t.releasedAt !== null &&
+            now - t.releasedAt < HOLD_DURATION_MS &&
+            now - t.createdAt < MAX_TRAIL_HOLD_AGE_MS
+          ) {
             t.releasedAt = null
           }
         }
-        const fresh: LaserTrail = { points: [{ x, y }], releasedAt: null }
+        const fresh: LaserTrail = {
+          points: [{ x, y }],
+          releasedAt: null,
+          createdAt: now,
+          cachedPath: null,
+          cachedLen: 0
+        }
         activeTrailRef.current = fresh
         trailsRef.current.push(fresh)
+        if (trailsRef.current.length > MAX_ACTIVE_TRAILS) {
+          trailsRef.current.shift()
+        }
+        ensureLoopRef.current()
       }}
       onPointerMove={pushSamples}
       onPointerUp={releaseTrail}

@@ -53,9 +53,11 @@ export function renderPaperTemplate(
   customLineColor?: string,
   lineSpacing = 28
 ): void {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
+  const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
   const cssW = Math.max(1, Math.round(widthPt * scale))
   const cssH = Math.max(1, Math.round(heightPt * scale))
+  const maxEdge = Math.max(cssW * desiredDpr, cssH * desiredDpr)
+  const dpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
 
   canvas.width = Math.max(1, Math.round(cssW * dpr))
   canvas.height = Math.max(1, Math.round(cssH * dpr))
@@ -66,7 +68,7 @@ export function renderPaperTemplate(
   if (!ctx) return
 
   ctx.save()
-  ctx.scale(scale * dpr, scale * dpr)
+  ctx.scale(canvas.width / widthPt, canvas.height / heightPt)
 
   // Paper base fill
   ctx.fillStyle = paperColor

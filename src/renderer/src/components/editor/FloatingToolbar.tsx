@@ -358,14 +358,19 @@ export function FloatingToolbar() {
         ext
       )
       const id = `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      const rotated = currentPage.rotation === 90 || currentPage.rotation === 270
+      const pageW = rotated ? currentPage.height : currentPage.width
+      const pageH = rotated ? currentPage.width : currentPage.height
+      const centeredX = Math.max(16, Math.round((pageW - w) / 2))
+      const centeredY = Math.max(16, Math.round((pageH - h) / 2))
       mutatePage(currentPage.id, (prev) => ({
         ...prev,
         images: [
           ...prev.images,
           {
             id,
-            x: 96,
-            y: 120,
+            x: centeredX,
+            y: centeredY,
             w,
             h,
             assetFileName,

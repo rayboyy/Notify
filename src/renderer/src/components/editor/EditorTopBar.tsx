@@ -53,7 +53,7 @@ export function EditorTopBar({
   const {
     activeDoc,
     currentPageIndex,
-    zoom,
+    visualZoom,
     zoomMode,
     layoutMode,
     pdfFilter,
@@ -199,7 +199,7 @@ export function EditorTopBar({
             title="Toggle Fit Width / Fit Page"
             className="min-w-[54px] cursor-pointer rounded-lg px-2 py-1 text-center text-[12px] font-medium text-[var(--text-primary)] tabular-nums hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
-            {Math.round(zoom * 100)}%
+            {Math.round(visualZoom * 100)}%
           </button>
 
           <button
@@ -263,7 +263,7 @@ export function EditorTopBar({
               title="Toggle Fit Width / Fit Page"
               className="min-w-[44px] cursor-pointer rounded px-1 text-center text-[11.5px] font-medium text-[var(--text-primary)] tabular-nums hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              {Math.round(zoom * 100)}%
+              {Math.round(visualZoom * 100)}%
             </button>
             <button
               type="button"

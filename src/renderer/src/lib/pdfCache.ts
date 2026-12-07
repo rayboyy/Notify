@@ -113,17 +113,16 @@ class PdfEngineCache {
     targetCanvas: HTMLCanvasElement,
     taskKey: string
   ): Promise<{ width: number; height: number }> {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
-    const quantScale = Math.round(scale * 20) / 20
-    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale}r${rotation}d${dpr.toFixed(1)}`
+    // Supersample at least 1.75x (up to 2.5x on HiDPI) capped at 4K (3840px) per page for crisp text + zero lag
+    const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
+    const quantScale = Math.round(scale * 100) / 100
+    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(2)}r${rotation}d${desiredDpr.toFixed(2)}`
 
     const cached = this.pageBitmaps.get(cacheKey)
     if (cached) {
       cached.lastUsed = Date.now()
       targetCanvas.width = cached.canvas.width
       targetCanvas.height = cached.canvas.height
-      targetCanvas.style.width = `${cached.width}px`
-      targetCanvas.style.height = `${cached.height}px`
       const ctx = targetCanvas.getContext('2d')
       if (ctx) {
         ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
@@ -145,7 +144,9 @@ class PdfEngineCache {
     const doc = await this.getDocument(relPath)
     const page = await doc.getPage(pdfPageIndex + 1)
     const viewport = page.getViewport({ scale: quantScale, rotation })
-    const hiResViewport = page.getViewport({ scale: quantScale * dpr, rotation })
+    const maxEdge = Math.max(viewport.width * desiredDpr, viewport.height * desiredDpr)
+    const safeDpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
+    const hiResViewport = page.getViewport({ scale: quantScale * safeDpr, rotation })
 
     const offscreen = document.createElement('canvas')
     offscreen.width = Math.max(1, Math.floor(hiResViewport.width))
@@ -182,8 +183,6 @@ class PdfEngineCache {
 
     targetCanvas.width = offscreen.width
     targetCanvas.height = offscreen.height
-    targetCanvas.style.width = `${viewport.width}px`
-    targetCanvas.style.height = `${viewport.height}px`
     const targetCtx = targetCanvas.getContext('2d')
     if (targetCtx) {
       targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)

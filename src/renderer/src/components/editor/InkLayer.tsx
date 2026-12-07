@@ -95,10 +95,13 @@ export function InkLayer({
   const cachedRectRef = useRef<DOMRect | null>(null)
   const liveRafRef = useRef<number | null>(null)
   const eraseRafRef = useRef<number | null>(null)
+  const renderedStrokesRef = useRef<Stroke[]>([])
+  const renderedShapesRef = useRef<Shape[]>([])
+  const renderedKeyRef = useRef<string>('')
 
-  // Debounce heavy canvas backing-buffer resize during zoom gestures so ink NEVER flashes or shifts!
+  // Debounce heavy canvas backing-buffer resize right after smooth zoom commits so ink NEVER flashes or shifts!
   useEffect(() => {
-    const t = window.setTimeout(() => setRenderZoom(zoom), 110)
+    const t = window.setTimeout(() => setRenderZoom(zoom), 40)
     return () => window.clearTimeout(t)
   }, [zoom])
 
@@ -175,11 +178,14 @@ export function InkLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, pageData, pageId, pageIndex])
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
   const cssW = Math.max(1, Math.round(widthPt * renderZoom))
   const cssH = Math.max(1, Math.round(heightPt * renderZoom))
+  const maxEdge = Math.max(cssW * desiredDpr, cssH * desiredDpr)
+  const dpr = maxEdge > 2560 ? desiredDpr * (2560 / maxEdge) : desiredDpr
   const backingW = Math.max(1, Math.round(cssW * dpr))
   const backingH = Math.max(1, Math.round(cssH * dpr))
+  const canvasRenderKey = `${backingW}x${backingH}@${renderZoom}@${dpr}@${isDarkPaper ? 1 : 0}`
 
   const redrawCommitted = (overrideStrokes?: Stroke[], overrideShapes?: Shape[]) => {
     const canvas = committedCanvasRef.current
@@ -211,9 +217,48 @@ export function InkLayer({
       drawShapeOnContext(ctx, shape)
     }
     ctx.restore()
+
+    if (!overrideStrokes && !overrideShapes && !hideSel) {
+      renderedStrokesRef.current = strokes
+      renderedShapesRef.current = shapes
+      renderedKeyRef.current = canvasRenderKey
+    } else {
+      renderedKeyRef.current = ''
+    }
   }
 
   useEffect(() => {
+    const strokes = pageData?.strokes ?? []
+    const shapes = pageData?.shapes ?? []
+    const prevStrokes = renderedStrokesRef.current
+    const prevShapes = renderedShapesRef.current
+    const hideSel = draggingSelectionRef.current && selection
+
+    // O(1) incremental append: when a new stroke is committed, draw ONLY that new stroke
+    // instead of clearing & redrawing all hundreds/thousands of existing strokes on the page!
+    if (
+      !hideSel &&
+      renderedKeyRef.current === canvasRenderKey &&
+      shapes === prevShapes &&
+      strokes.length > prevStrokes.length &&
+      strokes.length - prevStrokes.length <= 4 &&
+      prevStrokes.every((st, i) => strokes[i] === st)
+    ) {
+      const canvas = committedCanvasRef.current
+      const ctx = canvas?.getContext('2d')
+      if (canvas && ctx && canvas.width === backingW && canvas.height === backingH) {
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.scale(renderZoom * dpr, renderZoom * dpr)
+        for (let i = prevStrokes.length; i < strokes.length; i++) {
+          drawStrokeOnContext(ctx, strokes[i], { isLive: false, isDarkPaper })
+        }
+        ctx.restore()
+        renderedStrokesRef.current = strokes
+        return
+      }
+    }
+
     redrawCommitted()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageData?.strokes, pageData?.shapes, backingW, backingH, renderZoom, dpr, isDarkPaper])
@@ -657,21 +702,8 @@ export function InkLayer({
       }
     }
 
-    // Immediate zero-latency draw for stylus / uniform pens so Huion tablets feel 0ms instant!
-    if (isPen) {
-      const live = liveCanvasRef.current
-      const ctx = live?.getContext('2d', { alpha: true })
-      if (live && ctx) {
-        ctx.save()
-        ctx.setTransform(1, 0, 0, 1, 0, 0)
-        ctx.clearRect(0, 0, live.width, live.height)
-        ctx.scale(renderZoom * dpr, renderZoom * dpr)
-        drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
-        ctx.restore()
-      }
-    } else {
-      scheduleLiveStrokeDraw()
-    }
+    // Always sync live redraws to monitor refresh rate (rAF) so 240Hz styluses never flood the GPU!
+    scheduleLiveStrokeDraw()
   }
 
   const finishInteraction = (e: React.PointerEvent<HTMLCanvasElement>) => {

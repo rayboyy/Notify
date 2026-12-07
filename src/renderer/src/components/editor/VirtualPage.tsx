@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, Camera, Copy, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { Bookmark, Camera, ChevronDown, Copy, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
 import { NOTIFY_INTERNAL_DIR } from '@shared/constants'
@@ -82,11 +83,12 @@ export function VirtualPage({
   const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
 
   // Keep existing crisp bitmap scaled smoothly via CSS during rapid zoom;
-  // re-rasterize PDF/template/image only after zoom settles (120ms) -> ZERO shift or flash!
+  // re-rasterize the visible page first (30ms) and stagger off-screen neighbor pages (140ms) for zero lag!
   useEffect(() => {
-    const t = window.setTimeout(() => setRenderZoom(zoom), 120)
+    const delay = isCurrentPage ? 30 : 140
+    const t = window.setTimeout(() => setRenderZoom(zoom), delay)
     return () => window.clearTimeout(t)
-  }, [zoom])
+  }, [zoom, isCurrentPage])
 
   const handleCopyPageAsImage = async () => {
     try {
@@ -224,111 +226,18 @@ export function VirtualPage({
   ])
 
   return (
-    <div className="group relative flex flex-col items-center">
-      {/* Clean Stylus-Friendly Page Header Actions */}
-      <div
-        style={{ width: displayW }}
-        className="mb-2 flex items-center justify-between px-1 text-[12.5px] text-[var(--text-muted)]"
-      >
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-[var(--text-secondary)] tabular-nums">
-            Page {pageIndex + 1}
-          </span>
-          {page.bookmarked && (
-            <Bookmark className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]" />
-          )}
-          {page.flag !== 'none' && (
-            <span
-              className="h-2.5 w-2.5 rounded-full"
-              style={{ backgroundColor: FLAG_HEX[page.flag] }}
-            />
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 opacity-70 transition-opacity duration-150 group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={onToggleBookmark}
-            title={page.bookmarked ? 'Remove Bookmark' : 'Bookmark Page'}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Bookmark
-              className={`h-[17px] w-[17px] ${
-                page.bookmarked ? 'fill-[var(--accent)] text-[var(--accent)]' : ''
-              }`}
-              strokeWidth={1.85}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => onCycleFlag(NEXT_FLAG[page.flag])}
-            title="Cycle Revision Flag (Red / Amber / Green)"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Flag
-              className="h-[17px] w-[17px]"
-              strokeWidth={1.85}
-              style={
-                page.flag !== 'none'
-                  ? { color: FLAG_HEX[page.flag], fill: FLAG_HEX[page.flag] }
-                  : undefined
-              }
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleCopyPageAsImage()}
-            title="Copy Page as Image"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Camera className="h-[17px] w-[17px]" strokeWidth={1.85} />
-          </button>
-          <button
-            type="button"
-            onClick={onRotate}
-            title="Rotate Page 90°"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <RotateCw className="h-[17px] w-[17px]" strokeWidth={1.85} />
-          </button>
-          <button
-            type="button"
-            onClick={onDuplicate}
-            title="Duplicate Page (with all ink, text & notes)"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
-          >
-            <Copy className="h-[17px] w-[17px]" strokeWidth={1.85} />
-          </button>
-          <button
-            type="button"
-            onClick={onInsertBelow}
-            title="Add Blank Page Directly Below"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
-          >
-            <FilePlus2 className="h-[17px] w-[17px]" strokeWidth={1.85} />
-          </button>
-          {canDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              title="Remove Page"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-rose-500/15 hover:text-rose-500"
-            >
-              <Trash2 className="h-[17px] w-[17px]" strokeWidth={1.85} />
-            </button>
-          )}
-        </div>
-      </div>
-
+    <div className="group relative flex items-start">
       {/* Page Surface Container — exact lockstep scaling with zero jitter */}
       <div
         ref={pageContainerRef}
         data-page-id={page.id}
         data-page-index={pageIndex}
-        className="relative overflow-hidden rounded-[6px] shadow-[0_10px_28px_-8px_rgba(0,0,0,0.38)] ring-1 ring-[var(--border-subtle)]"
+        className="relative overflow-hidden ring-1 ring-[var(--border-subtle)]"
         style={{
           width: displayW,
           height: displayH,
+          borderRadius: `${Math.round(6 * zoom * 10) / 10}px`,
+          boxShadow: `0 ${Math.round(4 * zoom * 10) / 10}px ${Math.round(14 * zoom * 10) / 10}px -${Math.round(3 * zoom * 10) / 10}px rgba(0, 0, 0, 0.22)`,
           backgroundColor: page.kind === 'pdf' || page.kind === 'image' ? '#ffffff' : page.paperColor || '#1b1b22'
         }}
       >
@@ -385,6 +294,138 @@ export function VirtualPage({
             <ProtractorOverlay zoom={zoom} />
             <LaserOverlay width={displayW} height={displayH} />
           </>
+        )}
+      </div>
+
+      {/* Fixed-Size Side Dropdown Trigger — stays constant size even during live zoom-in/zoom-out */}
+      <div
+        className="absolute top-1.5 z-20 flex flex-col items-center gap-1.5"
+        style={{
+          left: displayW + 10,
+          transform: 'scale(var(--zoom-inv-scale, 1))',
+          transformOrigin: 'left top'
+        }}
+      >
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              title="Page Actions"
+              aria-label={`Page ${pageIndex + 1} actions`}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-secondary)] opacity-75 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:opacity-100 data-[state=open]:bg-[var(--bg-hover)] data-[state=open]:text-[var(--text-primary)] data-[state=open]:opacity-100"
+            >
+              <ChevronDown className="h-[18px] w-[18px]" strokeWidth={1.85} />
+            </button>
+          </DropdownMenu.Trigger>
+
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              side="bottom"
+              align="start"
+              sideOffset={6}
+              collisionPadding={12}
+              className="notify-material notify-menu-animated z-50 min-w-[196px] rounded-xl p-1.5 text-[12.5px] text-[var(--text-primary)] outline-none"
+            >
+              <DropdownMenu.Item
+                onSelect={onToggleBookmark}
+                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bookmark
+                    className={`h-4 w-4 ${
+                      page.bookmarked ? 'fill-[var(--accent)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'
+                    }`}
+                    strokeWidth={1.85}
+                  />
+                  <span>{page.bookmarked ? 'Remove Bookmark' : 'Bookmark Page'}</span>
+                </span>
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Item
+                onSelect={() => onCycleFlag(NEXT_FLAG[page.flag])}
+                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Flag
+                    className="h-4 w-4 text-[var(--text-secondary)]"
+                    strokeWidth={1.85}
+                    style={
+                      page.flag !== 'none'
+                        ? { color: FLAG_HEX[page.flag], fill: FLAG_HEX[page.flag] }
+                        : undefined
+                    }
+                  />
+                  <span>Cycle Revision Flag</span>
+                </span>
+                {page.flag !== 'none' && (
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: FLAG_HEX[page.flag] }}
+                  />
+                )}
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
+
+              <DropdownMenu.Item
+                onSelect={() => void handleCopyPageAsImage()}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <Camera className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
+                <span>Copy Page as Image</span>
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Item
+                onSelect={onRotate}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <RotateCw className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
+                <span>Rotate Page 90°</span>
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Item
+                onSelect={onDuplicate}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <Copy className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
+                <span>Duplicate Page</span>
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Item
+                onSelect={onInsertBelow}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
+              >
+                <FilePlus2 className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
+                <span>Add Page Below</span>
+              </DropdownMenu.Item>
+
+              {canDelete && (
+                <>
+                  <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
+                  <DropdownMenu.Item
+                    onSelect={onDelete}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-rose-500 outline-none transition-colors hover:bg-rose-500/15 focus:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-4 w-4" strokeWidth={1.85} />
+                    <span>Remove Page</span>
+                  </DropdownMenu.Item>
+                </>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+
+        {page.bookmarked && (
+          <Bookmark
+            className="h-3.5 w-3.5 fill-[var(--accent)] text-[var(--accent)]"
+            strokeWidth={1.85}
+          />
+        )}
+        {page.flag !== 'none' && (
+          <span
+            className="h-2.5 w-2.5 rounded-full"
+            style={{ backgroundColor: FLAG_HEX[page.flag] }}
+          />
         )}
       </div>
     </div>

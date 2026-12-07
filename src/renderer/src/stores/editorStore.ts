@@ -24,12 +24,27 @@ function makePageId(): string {
   return `pg_${Date.now().toString(36)}_${rand}`
 }
 
+export interface ZoomAnchor {
+  clientX: number
+  clientY: number
+}
+
+export interface SmoothZoomRequest {
+  target: number
+  mode: ZoomMode
+  nonce: number
+  anchor?: ZoomAnchor
+}
+
 interface EditorState {
   activeDoc: ActiveDocument | null
   currentPageIndex: number
   scrollToPageRequest: { index: number; nonce: number } | null
 
   zoom: number
+  visualZoom: number
+  targetZoom: number
+  zoomRequest: SmoothZoomRequest | null
   zoomMode: ZoomMode
   layoutMode: ReadingLayoutMode
   pdfFilter: PdfEyeCareFilter
@@ -48,7 +63,9 @@ interface EditorState {
   setCurrentPageIndex: (index: number) => void
   jumpToPage: (index: number) => void
   setZoom: (zoom: number, mode?: ZoomMode) => void
-  zoomBy: (delta: number) => void
+  setVisualZoom: (zoom: number) => void
+  requestSmoothZoom: (target: number, mode?: ZoomMode, anchor?: ZoomAnchor) => void
+  zoomBy: (delta: number, anchor?: ZoomAnchor) => void
   setZoomMode: (mode: ZoomMode) => void
   setLayoutMode: (mode: ReadingLayoutMode) => void
   setPdfFilter: (filter: PdfEyeCareFilter) => void
@@ -86,11 +103,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   scrollToPageRequest: null,
 
   zoom: 1,
+  visualZoom: 1,
+  targetZoom: 1,
+  zoomRequest: null,
   zoomMode: 'fit-width',
   layoutMode: 'vertical',
   pdfFilter: 'original',
   zoomLock: false,
-  panningLock: false,
+  panningLock: true,
   textSelectionEnabled: true,
 
   sideDrawerOpen: false,
@@ -122,11 +142,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       useAnnotationStore.getState().bindDocument(entry.relDir, entry.id)
       useTabsStore.getState().addOrFocusTab(entry)
 
+      const initialZoom = freshManifest.lastZoom || 1
       set({
         activeDoc: { entry, manifest: freshManifest, pdfRelPath },
         currentPageIndex: clampedIndex,
         scrollToPageRequest: { index: clampedIndex, nonce: Date.now() },
-        zoom: freshManifest.lastZoom || 1,
+        zoom: initialZoom,
+        visualZoom: initialZoom,
+        targetZoom: initialZoom,
+        zoomRequest: null,
         zoomMode: freshManifest.lastZoom && freshManifest.lastZoom !== 1 ? 'custom' : 'fit-width',
         outline: []
       })
@@ -174,7 +198,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         })
         .catch(() => {})
     }
-    set({ activeDoc: null, outline: [], sideDrawerOpen: false })
+    set({ activeDoc: null, outline: [], sideDrawerOpen: false, zoomRequest: null })
   },
 
   setCurrentPageIndex: (index) => {
@@ -211,15 +235,47 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setZoom: (zoom, mode = 'custom') => {
     if (get().zoomLock) return
-    const clamped = Math.min(5, Math.max(0.25, Math.round(zoom * 100) / 100))
-    set({ zoom: clamped, zoomMode: mode })
+    const clamped = Math.min(5, Math.max(0.25, Math.round(zoom * 1000) / 1000))
+    set({ zoom: clamped, visualZoom: clamped, targetZoom: clamped, zoomMode: mode })
   },
 
-  zoomBy: (delta) => {
-    const { zoom, zoomLock } = get()
+  setVisualZoom: (zoom) => {
+    const clamped = Math.min(5, Math.max(0.25, zoom))
+    set({ visualZoom: clamped })
+  },
+
+  requestSmoothZoom: (target, mode = 'custom', anchor) => {
+    if (get().zoomLock) return
+    const clamped = Math.min(5, Math.max(0.25, Math.round(target * 1000) / 1000))
+    set({
+      targetZoom: clamped,
+      zoomMode: mode,
+      zoomRequest: {
+        target: clamped,
+        mode,
+        nonce: Date.now() + Math.random(),
+        anchor
+      }
+    })
+  },
+
+  zoomBy: (delta, anchor) => {
+    const { targetZoom, zoomLock } = get()
     if (zoomLock) return
-    const clamped = Math.min(5, Math.max(0.25, Math.round((zoom + delta) * 100) / 100))
-    set({ zoom: clamped, zoomMode: 'custom' })
+    // Multiplicative steps (25% per standard click) so zooming feels equally smooth at 50% and 300%
+    const steps = delta / 0.15
+    const factor = Math.pow(1.25, steps)
+    const next = Math.min(5, Math.max(0.25, Math.round(targetZoom * factor * 1000) / 1000))
+    set({
+      targetZoom: next,
+      zoomMode: 'custom',
+      zoomRequest: {
+        target: next,
+        mode: 'custom',
+        nonce: Date.now() + Math.random(),
+        anchor
+      }
+    })
   },
 
   setZoomMode: (zoomMode) => {

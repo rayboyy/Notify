@@ -17,6 +17,8 @@ interface PaperFormatSpec {
   heightPt: number
 }
 
+const MATCH_CURRENT_FORMAT_ID = 'match-current'
+
 const PAPER_FORMATS: PaperFormatSpec[] = [
   { id: 'din-a3', label: 'DIN A3', subtitle: '297 × 420 mm', widthPt: 842, heightPt: 1191 },
   { id: 'din-a4', label: 'DIN A4', subtitle: '210 × 297 mm', widthPt: 595, heightPt: 842 },
@@ -87,27 +89,53 @@ export function AddPagesModal({
   const insertTemplatePage = useEditorStore((s) => s.insertTemplatePage)
 
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
-  const [formatId, setFormatId] = useState<string>('din-a4')
+  const [formatId, setFormatId] = useState<string>(MATCH_CURRENT_FORMAT_ID)
   const [pageCount, setPageCount] = useState<number>(1)
   const [template, setTemplate] = useState<PaperTemplate>('ruled-college')
   const [paperColor, setPaperColor] = useState<string>('#ffffff')
   const [formatMenuOpen, setFormatMenuOpen] = useState(false)
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
 
+  const curPage = activeDoc?.manifest.pages[currentPageIndex] ?? activeDoc?.manifest.pages[0] ?? null
+  const curPageRotated = curPage ? curPage.rotation === 90 || curPage.rotation === 270 : false
+  const curPageW = curPage ? Math.max(120, Math.round(curPageRotated ? curPage.height : curPage.width)) : 595
+  const curPageH = curPage ? Math.max(120, Math.round(curPageRotated ? curPage.width : curPage.height)) : 842
+  const isPdfCurrentPage = curPage?.kind === 'pdf' || activeDoc?.manifest.kind === 'pdf'
+
+  const matchCurrentSpec: PaperFormatSpec | null = curPage
+    ? {
+        id: MATCH_CURRENT_FORMAT_ID,
+        label: isPdfCurrentPage ? 'Same as PDF Page' : 'Same as Current Page',
+        subtitle: `${curPageW} × ${curPageH} pt`,
+        widthPt: Math.min(curPageW, curPageH),
+        heightPt: Math.max(curPageW, curPageH)
+      }
+    : null
+
   useEffect(() => {
     if (!open || !activeDoc) return
-    const curPage = activeDoc.manifest.pages[currentPageIndex] ?? activeDoc.manifest.pages[0]
+    const page = activeDoc.manifest.pages[currentPageIndex] ?? activeDoc.manifest.pages[0]
     setTemplate(activeDoc.manifest.defaultTemplate ?? 'ruled-college')
     setPaperColor(activeDoc.manifest.defaultPaperColor ?? '#1b1b22')
     setPageCount(1)
-    if (curPage) {
-      setOrientation(curPage.width > curPage.height ? 'landscape' : 'portrait')
+    if (page) {
+      const rotated = page.rotation === 90 || page.rotation === 270
+      const w = rotated ? page.height : page.width
+      const h = rotated ? page.width : page.height
+      setFormatId(MATCH_CURRENT_FORMAT_ID)
+      setOrientation(w > h ? 'landscape' : 'portrait')
+    } else {
+      setFormatId('din-a4')
+      setOrientation('portrait')
     }
   }, [open, activeDoc, currentPageIndex])
 
   if (!activeDoc) return null
 
-  const spec = PAPER_FORMATS.find((f) => f.id === formatId) ?? PAPER_FORMATS[1]
+  const spec =
+    formatId === MATCH_CURRENT_FORMAT_ID && matchCurrentSpec
+      ? matchCurrentSpec
+      : PAPER_FORMATS.find((f) => f.id === formatId) ?? PAPER_FORMATS[1]
   const finalW = orientation === 'portrait' ? spec.widthPt : spec.heightPt
   const finalH = orientation === 'portrait' ? spec.heightPt : spec.widthPt
   const aspectRatio = finalW / finalH
@@ -118,14 +146,19 @@ export function AddPagesModal({
   const longestPt = Math.max(finalW, finalH)
   const normalizedSize = Math.sqrt(longestPt / 1224) // Tabloid=1.0, A4=0.83, A5=0.70, JuniorLegal=0.68
   const targetLongestPx = Math.round(normalizedSize * 204)
-  const previewW =
-    aspectRatio >= 1
-      ? Math.min(212, targetLongestPx)
-      : Math.max(76, Math.round(Math.min(184, targetLongestPx) * aspectRatio))
-  const previewH =
-    aspectRatio >= 1
-      ? Math.max(76, Math.round(Math.min(212, targetLongestPx) / aspectRatio))
-      : Math.min(184, targetLongestPx)
+  const clampedLongest = Math.min(aspectRatio >= 1 ? 212 : 184, Math.max(96, targetLongestPx))
+  let previewW = aspectRatio >= 1 ? clampedLongest : Math.round(clampedLongest * aspectRatio)
+  let previewH = aspectRatio >= 1 ? Math.round(clampedLongest / aspectRatio) : clampedLongest
+  if (previewH > 184) {
+    previewH = 184
+    previewW = Math.round(184 * aspectRatio)
+  }
+  if (previewW > 212) {
+    previewW = 212
+    previewH = Math.round(212 / aspectRatio)
+  }
+  previewW = Math.max(60, previewW)
+  previewH = Math.max(60, previewH)
 
   const handleCreate = async () => {
     await insertTemplatePage(currentPageIndex, {
@@ -272,6 +305,36 @@ export function AddPagesModal({
                               className="notify-material notify-menu-animated z-[80] w-[312px] rounded-2xl p-2 text-[12.5px] shadow-2xl outline-none"
                             >
                               <div className="grid grid-cols-2 gap-1.5">
+                                {matchCurrentSpec && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFormatId(MATCH_CURRENT_FORMAT_ID)
+                                      setOrientation(curPageW > curPageH ? 'landscape' : 'portrait')
+                                      setFormatMenuOpen(false)
+                                    }}
+                                    className={`col-span-2 flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors active:scale-[0.98] ${
+                                      formatId === MATCH_CURRENT_FORMAT_ID
+                                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="truncate text-[12px] font-semibold">
+                                        {matchCurrentSpec.label}
+                                      </div>
+                                      <div className="truncate text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                                        Matches Page {currentPageIndex + 1} · {matchCurrentSpec.subtitle}
+                                      </div>
+                                    </div>
+                                    {formatId === MATCH_CURRENT_FORMAT_ID && (
+                                      <Check
+                                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                        strokeWidth={2.6}
+                                      />
+                                    )}
+                                  </button>
+                                )}
                                 {PAPER_FORMATS.map((fmt) => {
                                   const selected = fmt.id === formatId
                                   return (
