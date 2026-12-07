@@ -89,7 +89,6 @@ function buildSmoothPath(pts: LaserPoint[]): Path2D | null {
 
 export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const activeTool = useToolStore((s) => s.activeTool)
-  const laserMode = useToolStore((s) => s.laserMode)
   const laserColor = useToolStore((s) => s.laserColor)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -139,55 +138,53 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
 
-      // 1. Render GoodNotes-style 3-layer glowing neon tube (outer bloom -> vivid tube -> crisp white core)
-      if (laserMode === 'comet') {
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
+      // 1. Render unified glowing neon-tube beam (outer bloom -> vivid tube -> crisp white core)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
 
-        for (const trail of alive) {
-          const path = buildSmoothPath(trail.points)
-          if (!path) continue
+      for (const trail of alive) {
+        const path = buildSmoothPath(trail.points)
+        if (!path) continue
 
-          let alpha = 1
-          if (trail.releasedAt !== null) {
-            const elapsed = now - trail.releasedAt
-            if (elapsed > HOLD_DURATION_MS) {
-              const t = Math.min(1, (elapsed - HOLD_DURATION_MS) / FADE_DURATION_MS)
-              // Gentle smooth cubic ease-out fade
-              alpha = Math.pow(1 - t, 2)
-            }
+        let alpha = 1
+        if (trail.releasedAt !== null) {
+          const elapsed = now - trail.releasedAt
+          if (elapsed > HOLD_DURATION_MS) {
+            const t = Math.min(1, (elapsed - HOLD_DURATION_MS) / FADE_DURATION_MS)
+            // Gentle smooth cubic ease-out fade
+            alpha = Math.pow(1 - t, 2)
           }
-          if (alpha <= 0.01) continue
-
-          ctx.save()
-          ctx.globalAlpha = alpha
-
-          // Pass 1: Soft luminous neon outer bloom
-          ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.92)`
-          ctx.shadowBlur = 12
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.85)`
-          ctx.lineWidth = 6.2
-          ctx.stroke(path)
-
-          // Pass 2: Saturated crisp neon jacket
-          ctx.shadowBlur = 0
-          ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`
-          ctx.lineWidth = 4.8
-          ctx.stroke(path)
-
-          // Pass 3: Pure white-hot glowing center filament
-          ctx.strokeStyle = '#ffffff'
-          ctx.lineWidth = 2.0
-          ctx.stroke(path)
-
-          ctx.restore()
         }
+        if (alpha <= 0.01) continue
+
+        ctx.save()
+        ctx.globalAlpha = alpha
+
+        // Pass 1: Soft luminous neon outer bloom
+        ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.92)`
+        ctx.shadowBlur = 12
+        ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.85)`
+        ctx.lineWidth = 6.2
+        ctx.stroke(path)
+
+        // Pass 2: Saturated crisp neon jacket
+        ctx.shadowBlur = 0
+        ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`
+        ctx.lineWidth = 4.8
+        ctx.stroke(path)
+
+        // Pass 3: Pure white-hot glowing center filament
+        ctx.strokeStyle = '#ffffff'
+        ctx.lineWidth = 2.0
+        ctx.stroke(path)
+
+        ctx.restore()
       }
 
       // 2. Crisp glowing presenter tip strictly at the live cursor position
       const cur = cursorRef.current
       if (cur) {
-        const auraR = laserMode === 'halo' ? 22 : 12
+        const auraR = 12
         const grad = ctx.createRadialGradient(cur.x, cur.y, 1, cur.x, cur.y, auraR)
         grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
         grad.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`)
@@ -198,14 +195,6 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         ctx.beginPath()
         ctx.arc(cur.x, cur.y, auraR, 0, Math.PI * 2)
         ctx.fill()
-
-        if (laserMode === 'halo') {
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.9)`
-          ctx.lineWidth = 2
-          ctx.beginPath()
-          ctx.arc(cur.x, cur.y, pointerDownRef.current ? 18 : 15, 0, Math.PI * 2)
-          ctx.stroke()
-        }
 
         ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
         ctx.beginPath()
@@ -225,7 +214,7 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
     }
-  }, [height, isActive, laserColor, laserMode, width])
+  }, [height, isActive, laserColor, width])
 
   if (!isActive) return null
 
@@ -239,7 +228,7 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       const y = ce.clientY - rect.top
       cursorRef.current = { x, y }
 
-      if (pointerDownRef.current && laserMode === 'comet') {
+      if (pointerDownRef.current) {
         if (!activeTrailRef.current) {
           const fresh: LaserTrail = { points: [], releasedAt: null }
           activeTrailRef.current = fresh
@@ -279,17 +268,15 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         const x = e.clientX - rect.left
         const y = e.clientY - rect.top
         cursorRef.current = { x, y }
-        if (laserMode === 'comet') {
-          // Keep any still-bright trails paused while drawing a multi-stroke callout/doodle!
-          for (const t of trailsRef.current) {
-            if (t.releasedAt !== null && performance.now() - t.releasedAt < HOLD_DURATION_MS) {
-              t.releasedAt = null
-            }
+        // Keep any still-bright trails paused while drawing a multi-stroke callout/doodle!
+        for (const t of trailsRef.current) {
+          if (t.releasedAt !== null && performance.now() - t.releasedAt < HOLD_DURATION_MS) {
+            t.releasedAt = null
           }
-          const fresh: LaserTrail = { points: [{ x, y }], releasedAt: null }
-          activeTrailRef.current = fresh
-          trailsRef.current.push(fresh)
         }
+        const fresh: LaserTrail = { points: [{ x, y }], releasedAt: null }
+        activeTrailRef.current = fresh
+        trailsRef.current.push(fresh)
       }}
       onPointerMove={pushSamples}
       onPointerUp={releaseTrail}

@@ -59,7 +59,6 @@ const SPECTRUM_SWATCHES = [
 const PEN_SIZE_PRESETS = [1.5, 2.5, 4, 6.5, 11]
 const ERASER_SIZE_PRESETS = [10, 18, 28, 40]
 const HL_SIZE_PRESETS = [12, 18, 26, 36]
-const LASER_COLORS = ['#ef4444', '#f43f5e', '#3b82f6', '#10b981', '#a855f7', '#f59e0b']
 
 /** Custom presenter Laser Pointer wand + emitting beam icon (replaces generic Sparkles) */
 function LaserPointerIcon({
@@ -143,7 +142,6 @@ export function FloatingToolbar() {
     lassoShapes,
     ruler,
     protractor,
-    laserMode,
     laserColor,
     colorSwatches,
     activeColor,
@@ -159,7 +157,6 @@ export function FloatingToolbar() {
     setLassoConfig,
     toggleRuler,
     toggleProtractor,
-    setLaserConfig,
     selectColor,
     addColorSwatch,
     replaceColorSwatch,
@@ -1275,53 +1272,8 @@ export function FloatingToolbar() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
               transition={POPOVER_ANIM}
-              className={`notify-material absolute right-0 ${popPos} z-50 w-[276px] cursor-default rounded-2xl p-2.5 text-[13px]`}
+              className={`notify-material absolute right-0 ${popPos} z-50 w-[264px] cursor-default rounded-2xl p-2 text-[13px]`}
             >
-              {/* Laser Mode Bar */}
-              <div className="mb-2 rounded-xl bg-[var(--bg-canvas)] p-2.5 ring-1 ring-[var(--border-subtle)]">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
-                    <LaserPointerIcon className="h-4 w-4 text-rose-500" />
-                    Laser Style
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {LASER_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => {
-                          setLaserConfig({ laserColor: c })
-                          handleSelectTool('laser')
-                        }}
-                        className={`h-4 w-4 cursor-pointer rounded-full ${
-                          laserColor === c ? 'ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-canvas)]' : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {(['comet', 'dot', 'halo'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => {
-                        setLaserConfig({ laserMode: m })
-                        handleSelectTool('laser')
-                      }}
-                      className={`cursor-pointer rounded-lg py-1 text-[11px] font-semibold capitalize transition-colors ${
-                        laserMode === m
-                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="space-y-0.5">
                 <button
                   type="button"
