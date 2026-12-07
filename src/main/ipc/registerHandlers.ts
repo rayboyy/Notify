@@ -21,6 +21,7 @@ import {
   exportNotebookArchive,
   importNotebookArchive
 } from '../export/archiveService'
+import { recognizePngBuffer } from '../ocr/ocrMain'
 
 const NonEmptyString = z.string().min(1)
 const RelPathSchema = z.string().default('')
@@ -486,5 +487,9 @@ export function registerIpcHandlers(): void {
     const win = getMainWindow()
     if (!win) return
     win.webContents.print({ silent: false, printBackground: true })
+  })
+
+  ipcMain.handle('ocr:recognize', async (_e, pngBytes: Uint8Array) => {
+    return recognizePngBuffer(pngBytes)
   })
 }

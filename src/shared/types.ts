@@ -200,4 +200,9 @@ export interface NotifyAPI {
     backupVault: () => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>
     printWindow: () => Promise<void>
   }
+  ocr: {
+    recognize: (
+      pngBytes: Uint8Array
+    ) => Promise<{ ok: boolean; text?: string; error?: string }>
+  }
 }

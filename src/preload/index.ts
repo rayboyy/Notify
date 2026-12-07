@@ -114,6 +114,9 @@ const notifyAPI: NotifyAPI = {
     importArchive: (destRelDir) => ipcRenderer.invoke('export:import-archive', destRelDir),
     backupVault: () => ipcRenderer.invoke('export:backup-vault'),
     printWindow: () => ipcRenderer.invoke('export:print-window')
+  },
+  ocr: {
+    recognize: (pngBytes: Uint8Array) => ipcRenderer.invoke('ocr:recognize', pngBytes)
   }
 }
 

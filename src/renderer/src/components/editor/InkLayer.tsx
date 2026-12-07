@@ -919,32 +919,40 @@ export function InkLayer({
         toast.info('No readable text detected in selection', { id: toastId })
         return
       }
+      const newTbId = makeId('tb')
       mutatePage(pageId, (prev) => ({
         ...prev,
         textBoxes: [
           ...prev.textBoxes,
           {
-            id: makeId('tb'),
+            id: newTbId,
             x: Math.round(selection.bbox[0]),
             y: Math.round(selection.bbox[3] + 12),
-            w: Math.max(200, Math.round(selection.bbox[2] - selection.bbox[0])),
-            h: 56,
+            w: Math.max(220, Math.round(selection.bbox[2] - selection.bbox[0])),
+            h: 64,
             text,
             fontFamily: '"Plus Jakarta Sans Variable", sans-serif',
-            fontSize: 15,
+            fontSize: 16,
             bold: false,
             italic: false,
             underline: false,
             align: 'left',
             color: isDarkPaper ? '#f4f4f6' : '#18181b',
-            bgColor: isDarkPaper ? 'rgba(20,20,28,0.85)' : 'rgba(255,255,255,0.9)',
+            bgColor: isDarkPaper ? 'rgba(20,20,28,0.85)' : 'rgba(255,255,255,0.92)',
             zIndex: 12
           }
         ]
       }))
+      setSelection(null)
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('notify:select-object', { detail: { id: newTbId } }))
+      })
       toast.success('Converted handwriting to Text Box', { id: toastId, description: text.slice(0, 60) })
-    } catch {
-      toast.error('Offline OCR failed', { id: toastId })
+    } catch (err) {
+      toast.error('Handwriting recognition failed', {
+        id: toastId,
+        description: err instanceof Error ? err.message : undefined
+      })
     }
   }
 
