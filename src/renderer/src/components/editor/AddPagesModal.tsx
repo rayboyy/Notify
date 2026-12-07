@@ -268,39 +268,44 @@ export function AddPagesModal({
                             <Popover.Content
                               align="end"
                               sideOffset={6}
-                              className="notify-material z-[80] w-[228px] rounded-2xl p-1.5 text-[13px] shadow-2xl outline-none"
+                              collisionPadding={16}
+                              className="notify-material notify-menu-animated z-[80] w-[312px] rounded-2xl p-2 text-[12.5px] shadow-2xl outline-none"
                             >
-                              {PAPER_FORMATS.map((fmt) => {
-                                const selected = fmt.id === formatId
-                                return (
-                                  <button
-                                    key={fmt.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setFormatId(fmt.id)
-                                      setFormatMenuOpen(false)
-                                    }}
-                                    className={`relative flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
-                                      selected
-                                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                                    }`}
-                                  >
-                                    {selected && (
-                                      <span className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)]" />
-                                    )}
-                                    <div className="pl-1">
-                                      <div className="text-[12.5px] font-semibold">{fmt.label}</div>
-                                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                                        {fmt.subtitle}
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {PAPER_FORMATS.map((fmt) => {
+                                  const selected = fmt.id === formatId
+                                  return (
+                                    <button
+                                      key={fmt.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setFormatId(fmt.id)
+                                        setFormatMenuOpen(false)
+                                      }}
+                                      className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-left transition-colors active:scale-[0.98] ${
+                                        selected
+                                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                          : 'border-transparent bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="truncate text-[12px] font-semibold">
+                                          {fmt.label}
+                                        </div>
+                                        <div className="truncate text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                                          {fmt.subtitle}
+                                        </div>
                                       </div>
-                                    </div>
-                                    {selected && (
-                                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={2.5} />
-                                    )}
-                                  </button>
-                                )
-                              })}
+                                      {selected && (
+                                        <Check
+                                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                          strokeWidth={2.6}
+                                        />
+                                      )}
+                                    </button>
+                                  )
+                                })}
+                              </div>
                             </Popover.Content>
                           </Popover.Portal>
                         )}
