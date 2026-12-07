@@ -568,14 +568,28 @@ export function FloatingToolbar() {
     }
   }
 
-  const handleClearCurrentPage = () => {
+  const handleClearCurrentPage = (clearAll = false) => {
     const page = activeDoc?.manifest.pages[currentPageIndex]
     if (!page) return
-    clearPage(page.id)
+    if (clearAll) {
+      clearPage(page.id, { clearAll: true })
+    } else {
+      clearPage(page.id, {
+        erasePen,
+        eraseHighlighter,
+        eraseLines,
+        eraseShapes
+      })
+    }
     setOpenFlyout(null)
-    toast.success(`Cleared Page ${currentPageIndex + 1}`, {
-      action: { label: 'Undo', onClick: undo }
-    })
+    toast.success(
+      clearAll
+        ? `Cleared everything on Page ${currentPageIndex + 1}`
+        : `Cleared selected ink/shapes on Page ${currentPageIndex + 1}`,
+      {
+        action: { label: 'Undo', onClick: undo }
+      }
+    )
   }
 
   const primaryTools: Array<{
@@ -1118,14 +1132,25 @@ export function FloatingToolbar() {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleClearCurrentPage}
-                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 py-2 text-[12.5px] font-semibold text-rose-500 transition-colors hover:bg-rose-500/18"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Clear Page {currentPageIndex + 1}
-              </button>
+              <div className="mt-2.5 space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentPage(false)}
+                  title="Clears only the checked items above (Pen, Highlighter, Lines, Shapes)"
+                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 py-2 text-[12.5px] font-semibold text-rose-500 transition-colors hover:bg-rose-500/18"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Clear Page {currentPageIndex + 1}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleClearCurrentPage(true)}
+                  title="Clears everything on this page including text boxes, sticky notes, and images"
+                  className="flex w-full cursor-pointer items-center justify-center rounded-lg py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-rose-500"
+                >
+                  Clear everything (incl. text &amp; images)
+                </button>
+              </div>
             </motion.div>
           )}
 

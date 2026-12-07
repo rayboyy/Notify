@@ -26,6 +26,14 @@ function emptyPageData(pageId: string): PageAnnotationData {
   }
 }
 
+export interface ClearPageOptions {
+  erasePen?: boolean
+  eraseHighlighter?: boolean
+  eraseLines?: boolean
+  eraseShapes?: boolean
+  clearAll?: boolean
+}
+
 interface AnnotationState {
   docKey: string | null
   relDir: string
@@ -46,7 +54,7 @@ interface AnnotationState {
   addShape: (pageId: string, shape: Shape) => void
   replacePageStrokes: (pageId: string, nextStrokes: Stroke[]) => void
   replacePageElements: (pageId: string, nextStrokes: Stroke[], nextShapes: Shape[]) => void
-  clearPage: (pageId: string) => void
+  clearPage: (pageId: string, options?: ClearPageOptions) => void
   mutatePage: (
     pageId: string,
     updater: (prev: PageAnnotationData) => PageAnnotationData
@@ -201,12 +209,29 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     }))
   },
 
-  clearPage: (pageId) => {
+  clearPage: (pageId, options) => {
     const prev = get().pages[pageId]
     if (prev) {
       for (const s of prev.strokes) invalidateStrokePath(s.id)
     }
-    get().mutatePage(pageId, () => emptyPageData(pageId))
+    if (!options || options.clearAll) {
+      get().mutatePage(pageId, () => emptyPageData(pageId))
+      return
+    }
+    const LINE_TYPES = new Set(['line', 'arrow', 'double-arrow', 'curved-arrow'])
+    get().mutatePage(pageId, (p) => ({
+      ...p,
+      strokes: p.strokes.filter((s) => {
+        const isHl = s.tool === 'highlighter'
+        if (isHl) return !options.eraseHighlighter
+        return !options.erasePen
+      }),
+      shapes: p.shapes.filter((sh) => {
+        const isLine = LINE_TYPES.has(sh.shapeType)
+        if (isLine) return !options.eraseLines
+        return !options.eraseShapes
+      })
+    }))
   },
 
   undo: () => {
