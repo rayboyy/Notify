@@ -66,6 +66,7 @@ interface EditorState {
     afterIndex: number,
     pages: Array<{ imageAsset: string; width: number; height: number }>
   ) => Promise<void>
+  duplicatePage: (pageIndex: number) => Promise<void>
   rotatePage: (pageId: string, delta: 90 | -90) => Promise<void>
   toggleBookmark: (pageId: string) => Promise<void>
   setPageFlag: (pageId: string, flag: RevisionFlag) => Promise<void>
@@ -326,6 +327,82 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     toast.success(
       `Imported ${newPages.length} ${newPages.length === 1 ? 'page' : 'pages'} at Page ${insertAt + 1}`
     )
+  },
+
+  duplicatePage: async (pageIndex) => {
+    const { activeDoc } = get()
+    if (!activeDoc) return
+    const { entry, manifest } = activeDoc
+    const sourcePage = manifest.pages[pageIndex]
+    if (!sourcePage) return
+
+    // Flush & load source page annotations so every stroke, text box, math eq, sticky note & image is cloned!
+    const annStore = useAnnotationStore.getState()
+    await annStore.flushPage(sourcePage.id)
+    await annStore.ensurePageLoaded(sourcePage.id)
+    const srcAnn =
+      useAnnotationStore.getState().pages[sourcePage.id] ??
+      (await window.notifyAPI.annotations.loadPage(entry.relDir, entry.id, sourcePage.id))
+
+    const newPageId = makePageId()
+    const stamp = Date.now().toString(36)
+    const uid = (prefix: string, idx: number) =>
+      `${prefix}_${stamp}_${idx}_${Math.random().toString(36).slice(2, 6)}`
+
+    const clonedAnn = {
+      ...srcAnn,
+      schemaVersion: 1 as const,
+      pageId: newPageId,
+      updatedAt: new Date().toISOString(),
+      strokes: srcAnn.strokes.map((s, i) => ({
+        ...s,
+        id: uid('st', i),
+        points: s.points.map((pt) => [...pt] as [number, number, number])
+      })),
+      shapes: srcAnn.shapes.map((sh, i) => ({ ...sh, id: uid('sh', i) })),
+      textBoxes: srcAnn.textBoxes.map((tb, i) => ({ ...tb, id: uid('tb', i) })),
+      mathBoxes: srcAnn.mathBoxes.map((mb, i) => ({ ...mb, id: uid('mb', i) })),
+      stickyNotes: srcAnn.stickyNotes.map((sn, i) => ({ ...sn, id: uid('sn', i) })),
+      images: srcAnn.images.map((im, i) => ({ ...im, id: uid('im', i) })),
+      audioPins: srcAnn.audioPins.map((ap, i) => ({ ...ap, id: uid('au', i) }))
+    }
+
+    const hasAnyContent =
+      clonedAnn.strokes.length > 0 ||
+      clonedAnn.shapes.length > 0 ||
+      clonedAnn.textBoxes.length > 0 ||
+      clonedAnn.mathBoxes.length > 0 ||
+      clonedAnn.stickyNotes.length > 0 ||
+      clonedAnn.images.length > 0 ||
+      clonedAnn.audioPins.length > 0
+
+    if (hasAnyContent) {
+      await window.notifyAPI.annotations.savePage(entry.relDir, entry.id, newPageId, clonedAnn)
+    }
+    useAnnotationStore.setState((s) => ({
+      pages: { ...s.pages, [newPageId]: clonedAnn }
+    }))
+
+    const clonedPage: PageRef = {
+      ...sourcePage,
+      id: newPageId,
+      hasAnnotations: hasAnyContent || sourcePage.hasAnnotations,
+      hasAudio: clonedAnn.audioPins.length > 0
+    }
+
+    const insertAt = Math.min(pageIndex + 1, manifest.pages.length)
+    const nextPages = [...manifest.pages]
+    nextPages.splice(insertAt, 0, clonedPage)
+
+    const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
+      pages: nextPages
+    })
+    set({
+      activeDoc: { ...activeDoc, manifest: updated },
+      currentPageIndex: insertAt,
+      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+    })
+    toast.success(`Duplicated Page ${pageIndex + 1}`)
   },
 
   rotatePage: async (pageId, delta) => {

@@ -25,6 +25,7 @@ export function DocumentCanvas() {
     setZoom,
     zoomBy,
     insertTemplatePage,
+    duplicatePage,
     toggleBookmark,
     setPageFlag,
     rotatePage,
@@ -32,6 +33,8 @@ export function DocumentCanvas() {
   } = useEditorStore()
 
   const activeTool = useToolStore((s) => s.activeTool)
+  const toolbarDock = useToolStore((s) => s.toolbarDock)
+  const topClearance = toolbarDock === 'top' ? 84 : 24
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 1000, height: 700 })
   const [editingPageNum, setEditingPageNum] = useState(false)
@@ -269,7 +272,7 @@ export function DocumentCanvas() {
           <div
             className="relative mx-auto py-8"
             style={{
-              height: virtualizer.getTotalSize() + 96,
+              height: virtualizer.getTotalSize() + topClearance + 96,
               minWidth: panningLock ? '100%' : `${Math.max(viewportSize.width + 360, 1200)}px`
             }}
           >
@@ -284,7 +287,7 @@ export function DocumentCanvas() {
                     top: 0,
                     left: 0,
                     width: '100%',
-                    transform: `translateY(${vRow.start + 24}px)`
+                    transform: `translateY(${vRow.start + topClearance}px)`
                   }}
                   className="flex justify-center px-12"
                 >
@@ -295,6 +298,7 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
+                    onDuplicate={() => void duplicatePage(vRow.index)}
                     onInsertBelow={() => void insertTemplatePage(vRow.index)}
                     onToggleBookmark={() => void toggleBookmark(page.id)}
                     onCycleFlag={(flag) => void setPageFlag(page.id, flag)}
@@ -307,7 +311,11 @@ export function DocumentCanvas() {
           </div>
         ) : (
           /* Single-Page Flip & Two-Page Book Spread */
-          <div className="flex min-h-full items-center justify-center p-8">
+          <div
+            className={`flex min-h-full items-center justify-center px-8 ${
+              toolbarDock === 'top' ? 'pb-10 pt-24' : 'pb-24 pt-8'
+            }`}
+          >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={`${layoutMode}-${spreadLeftIdx}`}
@@ -325,6 +333,7 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
+                    onDuplicate={() => void duplicatePage(spreadLeftIdx)}
                     onInsertBelow={() => void insertTemplatePage(spreadLeftIdx)}
                     onToggleBookmark={() => void toggleBookmark(pages[spreadLeftIdx].id)}
                     onCycleFlag={(flag) => void setPageFlag(pages[spreadLeftIdx].id, flag)}
@@ -340,6 +349,7 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
+                    onDuplicate={() => void duplicatePage(spreadRightIdx)}
                     onInsertBelow={() => void insertTemplatePage(spreadRightIdx)}
                     onToggleBookmark={() => void toggleBookmark(pages[spreadRightIdx].id)}
                     onCycleFlag={(flag) => void setPageFlag(pages[spreadRightIdx].id, flag)}
