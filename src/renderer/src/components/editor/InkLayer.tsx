@@ -235,8 +235,6 @@ export function InkLayer({
     ctx.clearRect(0, 0, live.width, live.height)
   }
 
-  const predictedPointRef = useRef<InkPoint | null>(null)
-
   const scheduleLiveStrokeDraw = () => {
     if (liveRafRef.current !== null) return
     liveRafRef.current = requestAnimationFrame(() => {
@@ -250,13 +248,7 @@ export function InkLayer({
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, live.width, live.height)
       ctx.scale(renderZoom * dpr, renderZoom * dpr)
-      // Include 1-frame Windows Ink hardware predicted point for WinUI3-grade zero-lag tip feel
-      const pred = predictedPointRef.current
-      const renderStroke =
-        pred && stroke.points.length >= 2
-          ? { ...stroke, points: [...stroke.points, pred] }
-          : stroke
-      drawStrokeOnContext(ctx, renderStroke, { isLive: true, isDarkPaper })
+      drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
       ctx.restore()
     })
   }
@@ -461,7 +453,6 @@ export function InkLayer({
     cachedRectRef.current = e.currentTarget.getBoundingClientRect()
     e.currentTarget.setPointerCapture(e.pointerId)
     activePointerIdRef.current = e.pointerId
-    predictedPointRef.current = null
 
     if (toolState.activeTool === 'eraser' || isTailEraser) {
       const pt = getCanonicalPoint(e, false)
@@ -629,21 +620,27 @@ export function InkLayer({
     }
 
     const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
-    for (const ce of coalesced) {
-      const pt = getCanonicalPoint(ce, true)
-      const prev = stroke.points[stroke.points.length - 1]
-      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.45) {
-        stroke.points.push(pt)
-      }
-      scheduleHoldToShape(pt[0], pt[1])
-    }
+    const isPen = e.pointerType === 'pen'
+    // Real-time EMA low-pass stabilization removes mouse pixel-staircase jitter cleanly!
+    const smoothAlpha = isPen ? 0.65 : 0.44
+    const minDist = isPen ? 1.0 : 2.1
 
-    // Hardware 1-frame pointer prediction (zero-lag tip without desynchronized black-screen!)
-    const predicted = e.nativeEvent.getPredictedEvents?.()
-    if (predicted && predicted.length > 0 && !toolState.ruler.visible && !toolState.protractor.visible) {
-      predictedPointRef.current = getCanonicalPoint(predicted[0], false)
-    } else {
-      predictedPointRef.current = null
+    for (const ce of coalesced) {
+      const raw = getCanonicalPoint(ce, true)
+      const prev = stroke.points[stroke.points.length - 1]
+      if (!prev) {
+        stroke.points.push(raw)
+        scheduleHoldToShape(raw[0], raw[1])
+        continue
+      }
+      const dist = Math.hypot(raw[0] - prev[0], raw[1] - prev[1])
+      if (dist >= minDist) {
+        const sx = prev[0] + (raw[0] - prev[0]) * smoothAlpha
+        const sy = prev[1] + (raw[1] - prev[1]) * smoothAlpha
+        const sp = prev[2] + (raw[2] - prev[2]) * 0.5
+        stroke.points.push([sx, sy, sp])
+        scheduleHoldToShape(sx, sy)
+      }
     }
 
     scheduleLiveStrokeDraw()
@@ -655,7 +652,6 @@ export function InkLayer({
     activePointerIdRef.current = null
     cachedRectRef.current = null
     lastHoldOriginRef.current = null
-    predictedPointRef.current = null
 
     const toolState = useToolStore.getState()
     const wasBarrelLasso = isBarrelLassoRef.current

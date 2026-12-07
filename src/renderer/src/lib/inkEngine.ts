@@ -84,8 +84,9 @@ const pathCache = new Map<string, Path2D>()
 const MAX_PATH_CACHE = 5000
 
 /**
- * Builds a silky quadratic-midpoint Canvas Path2D directly from points.
- * Stops at the EXACT first and last cursor pixel (zero shortening, zero post-lift shift!).
+ * Builds a butter-smooth C1 Catmull-Rom -> Cubic Bezier Canvas Path2D.
+ * Eliminates mouse pixel-staircase roughness while passing smoothly through points
+ * and ending at the exact start/end coordinates (zero shortening, zero flicker).
  */
 function buildQuadraticCenterlinePath(points: InkPoint[]): Path2D {
   const path = new Path2D()
@@ -101,13 +102,22 @@ function buildQuadraticCenterlinePath(points: InkPoint[]): Path2D {
     path.lineTo(points[1][0], points[1][1])
     return path
   }
-  for (let i = 1; i < len - 1; i++) {
-    const [px, py] = points[i]
-    const [nx, ny] = points[i + 1]
-    path.quadraticCurveTo(px, py, (px + nx) * 0.5, (py + ny) * 0.5)
+
+  // Smooth Catmull-Rom spline converted to exact GPU cubic Bezier segments
+  const tension = 0.5
+  for (let i = 0; i < len - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)]
+    const p1 = points[i]
+    const p2 = points[i + 1]
+    const p3 = points[Math.min(len - 1, i + 2)]
+
+    const cp1x = p1[0] + ((p2[0] - p0[0]) / 6) * tension * 2
+    const cp1y = p1[1] + ((p2[1] - p0[1]) / 6) * tension * 2
+    const cp2x = p2[0] - ((p3[0] - p1[0]) / 6) * tension * 2
+    const cp2y = p2[1] - ((p3[1] - p1[1]) / 6) * tension * 2
+
+    path.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2[0], p2[1])
   }
-  const [lx, ly] = points[len - 1]
-  path.lineTo(lx, ly)
   return path
 }
 
