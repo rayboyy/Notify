@@ -137,8 +137,12 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
               />
               {major && (
                 <text
-                  x={rPx + Math.cos(rad) * (rPx - 34)}
-                  y={rPx + Math.sin(rad) * (rPx - 34)}
+                  x={rPx + Math.cos(rad) * (rPx - (!protractor.fullCircle && (deg === 0 || deg === 180) ? 38 : 34))}
+                  y={
+                    !protractor.fullCircle && (deg === 0 || deg === 180)
+                      ? rPx - 13
+                      : rPx + Math.sin(rad) * (rPx - 34)
+                  }
                   textAnchor="middle"
                   dominantBaseline="central"
                   className="fill-[var(--text-primary)] text-[13px] font-bold tabular-nums"
