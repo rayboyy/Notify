@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowDownToLine,
   ArrowUpToLine,
-  Check,
+  ChevronDown,
   Compass,
   Eraser,
   Hand,
@@ -161,6 +161,7 @@ export function FloatingToolbar() {
     setLaserConfig,
     selectColor,
     addColorSwatch,
+    replaceColorSwatch,
     removeColorSwatch,
     toggleStylusOnly,
     setToolbarDock
@@ -181,6 +182,8 @@ export function FloatingToolbar() {
   const dockRef = useRef<HTMLDivElement | null>(null)
   const [customHex, setCustomHex] = useState('#7c3aed')
   const [showCustomInput, setShowCustomInput] = useState(false)
+  // null = adding a new pinned swatch via '+'; number = editing/replacing that exact pinned slot!
+  const [editingSwatchIdx, setEditingSwatchIdx] = useState<number | null>(null)
   const [recording, setRecording] = useState(false)
   const [recordSec, setRecordSec] = useState(0)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -615,23 +618,45 @@ export function FloatingToolbar() {
 
         <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        {/* Color Swatches Rack (High-contrast outer border so white never vanishes in Light Mode!) */}
+        {/* Pinned Color Swatches Rack (Tap once to select; tap active '⌄' swatch again to change its color!) */}
         <div className="flex max-w-[260px] items-center gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {colorSwatches.map((hex) => {
+          {colorSwatches.map((hex, idx) => {
             const active = currentColor.toLowerCase() === hex.toLowerCase()
             const light = isLightHex(hex)
             return (
               <button
-                key={hex}
+                key={`${hex}-${idx}`}
                 type="button"
-                onClick={() => selectColor(hex)}
+                onClick={() => {
+                  if (active) {
+                    // 2nd tap on active pinned swatch opens palette to change THIS exact slot!
+                    if (openFlyout === 'color' && editingSwatchIdx === idx) {
+                      setOpenFlyout(null)
+                      setEditingSwatchIdx(null)
+                    } else {
+                      setEditingSwatchIdx(idx)
+                      setCustomHex(hex)
+                      setOpenFlyout('color')
+                    }
+                  } else {
+                    selectColor(hex)
+                    if (openFlyout === 'color') {
+                      setOpenFlyout(null)
+                      setEditingSwatchIdx(null)
+                    }
+                  }
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   removeColorSwatch(hex)
                 }}
-                title={`${hex} (Right-click to remove)`}
-                aria-label={`Color ${hex}`}
-                className={`relative flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
+                title={
+                  active
+                    ? `${hex} — Click again to change this pinned color (Right-click to remove)`
+                    : `${hex} — Click to use (Right-click to remove)`
+                }
+                aria-label={`Pinned color ${idx + 1}: ${hex}`}
+                className={`relative flex h-[27px] w-[27px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
                   active
                     ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
                     : ''
@@ -644,9 +669,9 @@ export function FloatingToolbar() {
                 }}
               >
                 {active && (
-                  <Check
+                  <ChevronDown
                     className={`h-3.5 w-3.5 ${light ? 'text-neutral-900' : 'text-white'}`}
-                    strokeWidth={3}
+                    strokeWidth={2.75}
                   />
                 )}
               </button>
@@ -655,11 +680,18 @@ export function FloatingToolbar() {
 
           <button
             type="button"
-            onClick={() => setOpenFlyout(openFlyout === 'color' ? null : 'color')}
-            title="Full Color Palette & Custom Hex"
+            onClick={() => {
+              if (openFlyout === 'color' && editingSwatchIdx === null) {
+                setOpenFlyout(null)
+              } else {
+                setEditingSwatchIdx(null)
+                setOpenFlyout('color')
+              }
+            }}
+            title="Pin a New Color to Dock"
             aria-label="Custom colors"
-            className={`flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-dashed transition-colors ${
-              openFlyout === 'color'
+            className={`flex h-[27px] w-[27px] shrink-0 cursor-pointer items-center justify-center rounded-full border-2 border-dashed transition-colors ${
+              openFlyout === 'color' && editingSwatchIdx === null
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                 : 'border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
             }`}
@@ -1324,7 +1356,7 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
-          {/* 6-COLUMN LARGE CIRCULAR COLOR PALETTE FLYOUT */}
+          {/* 6-COLUMN LARGE CIRCULAR COLOR PALETTE FLYOUT (Edit Pinned Slot OR Pin New Color) */}
           {openFlyout === 'color' && (
             <motion.div
               key="dock-color"
@@ -1334,6 +1366,27 @@ export function FloatingToolbar() {
               transition={POPOVER_ANIM}
               className={`notify-material absolute right-6 ${popPos} z-50 w-[296px] cursor-default rounded-2xl p-4`}
             >
+              <div className="mb-3 flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-secondary)]">
+                <span>
+                  {editingSwatchIdx !== null
+                    ? `Change Pinned Color #${editingSwatchIdx + 1}`
+                    : 'Pin New Color to Dock'}
+                </span>
+                {editingSwatchIdx !== null && colorSwatches.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeColorSwatch(colorSwatches[editingSwatchIdx])
+                      setEditingSwatchIdx(null)
+                      setOpenFlyout(null)
+                    }}
+                    className="cursor-pointer text-[11px] font-semibold text-rose-500 hover:underline"
+                  >
+                    Unpin
+                  </button>
+                )}
+              </div>
+
               <div className="grid grid-cols-6 gap-2.5">
                 {SPECTRUM_SWATCHES.map((hex) => {
                   const selected = currentColor.toLowerCase() === hex.toLowerCase()
@@ -1344,7 +1397,12 @@ export function FloatingToolbar() {
                       type="button"
                       title={hex}
                       onClick={() => {
-                        selectColor(hex)
+                        if (editingSwatchIdx !== null) {
+                          replaceColorSwatch(editingSwatchIdx, hex)
+                        } else {
+                          addColorSwatch(hex)
+                        }
+                        setEditingSwatchIdx(null)
                         setOpenFlyout(null)
                       }}
                       className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
@@ -1360,9 +1418,9 @@ export function FloatingToolbar() {
                       }}
                     >
                       {selected && (
-                        <Check
+                        <ChevronDown
                           className={`h-4 w-4 ${light ? 'text-neutral-900' : 'text-white'}`}
-                          strokeWidth={3}
+                          strokeWidth={2.75}
                         />
                       )}
                     </button>
@@ -1406,14 +1464,19 @@ export function FloatingToolbar() {
                     type="button"
                     onClick={() => {
                       if (/^#[0-9a-fA-F]{6}$/.test(customHex)) {
-                        addColorSwatch(customHex)
+                        if (editingSwatchIdx !== null) {
+                          replaceColorSwatch(editingSwatchIdx, customHex)
+                        } else {
+                          addColorSwatch(customHex)
+                        }
                         setShowCustomInput(false)
+                        setEditingSwatchIdx(null)
                         setOpenFlyout(null)
                       }
                     }}
                     className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--accent-fg)]"
                   >
-                    Pin
+                    {editingSwatchIdx !== null ? 'Replace' : 'Pin'}
                   </button>
                 </div>
               )}

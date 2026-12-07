@@ -140,6 +140,7 @@ interface ToolState {
   setLaserConfig: (patch: Partial<Pick<ToolState, 'laserMode' | 'laserColor'>>) => void
   selectColor: (hex: string) => void
   addColorSwatch: (hex: string) => void
+  replaceColorSwatch: (index: number, hex: string) => void
   removeColorSwatch: (hex: string) => void
   toggleStylusOnly: () => void
   setToolbarDock: (dock: 'top' | 'bottom') => void
@@ -201,7 +202,20 @@ export const useToolStore = create<ToolState>((set, get) => ({
   laserMode: 'comet',
   laserColor: '#f43f5e',
 
-  colorSwatches: ['#18181b', '#ef4444', '#d946ef', '#3b82f6', '#10b981', '#f59e0b', '#f4f4f6'],
+  colorSwatches: (() => {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('notify:pinned-colors') : null
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((x) => typeof x === 'string')) {
+          return parsed
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return ['#18181b', '#ef4444', '#d946ef', '#3b82f6', '#10b981', '#f59e0b', '#f4f4f6']
+  })(),
   activeColor: '#ef4444',
 
   stylusOnly: false,
@@ -265,15 +279,42 @@ export const useToolStore = create<ToolState>((set, get) => ({
     const norm = hex.toLowerCase()
     const current = get().colorSwatches
     if (!current.some((c) => c.toLowerCase() === norm)) {
-      set({ colorSwatches: [...current, hex] })
+      const next = [...current, hex]
+      set({ colorSwatches: next })
+      try {
+        localStorage.setItem('notify:pinned-colors', JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+    }
+    get().selectColor(hex)
+  },
+
+  replaceColorSwatch: (index, hex) => {
+    const current = get().colorSwatches
+    if (index >= 0 && index < current.length) {
+      const next = [...current]
+      next[index] = hex
+      set({ colorSwatches: next })
+      try {
+        localStorage.setItem('notify:pinned-colors', JSON.stringify(next))
+      } catch {
+        // ignore
+      }
     }
     get().selectColor(hex)
   },
 
   removeColorSwatch: (hex) => {
     const current = get().colorSwatches
-    if (current.length <= 2) return
-    set({ colorSwatches: current.filter((c) => c.toLowerCase() !== hex.toLowerCase()) })
+    if (current.length <= 1) return
+    const next = current.filter((c) => c.toLowerCase() !== hex.toLowerCase())
+    set({ colorSwatches: next })
+    try {
+      localStorage.setItem('notify:pinned-colors', JSON.stringify(next))
+    } catch {
+      // ignore
+    }
   },
 
   toggleStylusOnly: () => set((s) => ({ stylusOnly: !s.stylusOnly })),
