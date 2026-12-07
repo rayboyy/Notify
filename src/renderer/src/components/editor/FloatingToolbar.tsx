@@ -524,7 +524,7 @@ export function FloatingToolbar() {
   return (
     <div
       ref={dockRef}
-      className={`pointer-events-none absolute left-1/2 z-40 -translate-x-1/2 cursor-default select-none ${
+      className={`pointer-events-none absolute inset-x-0 z-40 flex justify-center cursor-default select-none ${
         isBottom ? 'bottom-5' : 'top-3.5'
       }`}
     >

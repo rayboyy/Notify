@@ -3,9 +3,7 @@
    ============================================================================ */
 
 html {
-  font-size: 16.5px;
-  -webkit-font-smoothing: subpixel-antialiased;
-  text-rendering: geometricPrecision;
+  font-size: 16px;
 }
 
 html,

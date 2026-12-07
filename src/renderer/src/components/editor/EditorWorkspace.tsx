@@ -32,11 +32,11 @@ export function EditorWorkspace() {
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.992 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.992 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="absolute inset-0 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] will-change-transform"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+      className="absolute inset-0 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
     >
       <TabBar />
       <EditorTopBar
