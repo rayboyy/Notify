@@ -61,7 +61,6 @@ export function InkLayer({
   const highlighterSize = useToolStore((s) => s.highlighterSize)
   const activeColor = useToolStore((s) => s.activeColor)
   const eraserSize = useToolStore((s) => s.eraserSize)
-  const stylusOnly = useToolStore((s) => s.stylusOnly)
   const setClipboard = useToolStore((s) => s.setClipboard)
 
   const pageData = useAnnotationStore((s) => s.pages[pageId])
@@ -452,6 +451,7 @@ export function InkLayer({
 
     if (e.button !== 0 && !isTailEraser && !isBarrelLasso) return
 
+    e.preventDefault()
     if (toolState.openFlyout) toolState.setOpenFlyout(null)
     window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
 
@@ -963,7 +963,7 @@ export function InkLayer({
   return (
     <div
       className={`absolute inset-0 ${isPassThrough ? 'pointer-events-none' : 'pointer-events-auto'}`}
-      style={{ touchAction: isPassThrough || stylusOnly ? 'auto' : 'none' }}
+      style={{ touchAction: isPassThrough ? 'auto' : 'none' }}
     >
       {/* Layer 2: Committed Ink & Shapes Canvas */}
       <canvas

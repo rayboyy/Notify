@@ -21,6 +21,7 @@ interface DemoStroke {
   tool: Exclude<ToolKind, 'eraser'>
   color: string
   size: number
+  isPen?: boolean
   points: [number, number, number][]
 }
 
@@ -229,7 +230,7 @@ export function InteractivePlayground() {
         thinning: st.tool === 'fountain' ? 0.65 : st.tool === 'ballpoint' ? 0.2 : 0.05,
         smoothing: 0.6,
         streamline: 0.55,
-        simulatePressure: true
+        simulatePressure: !st.isPen
       })
       const path = new Path2D(getSvgPathFromStroke(outline))
       ctx.fillStyle = st.color
@@ -238,9 +239,14 @@ export function InteractivePlayground() {
     }
   }, [strokes, activeStroke, template, darkPaper])
 
-  const getLocalPoint = (e: React.PointerEvent<HTMLCanvasElement>): [number, number, number] => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    return [e.clientX - rect.left, e.clientY - rect.top, e.pressure || 0.5]
+  const getLocalPoint = (
+    e: PointerEvent | React.PointerEvent<HTMLCanvasElement>,
+    rect: DOMRect
+  ): [number, number, number] => {
+    const isPen = e.pointerType === 'pen'
+    const rawP = e.pressure > 0 ? e.pressure : 0.5
+    const p = isPen ? Math.max(0.08, Math.min(1, Math.pow(rawP, 0.85))) : 0.5
+    return [e.clientX - rect.left, e.clientY - rect.top, p]
   }
 
   const eraseAt = (x: number, y: number) => {
@@ -252,9 +258,13 @@ export function InteractivePlayground() {
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const isTailEraser = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0)
+    if (e.button !== 0 && !isTailEraser) return
+    e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    const pt = getLocalPoint(e)
-    if (tool === 'eraser') {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const pt = getLocalPoint(e, rect)
+    if (tool === 'eraser' || isTailEraser) {
       eraseAt(pt[0], pt[1])
       return
     }
@@ -264,18 +274,26 @@ export function InteractivePlayground() {
       tool,
       color,
       size,
+      isPen: e.pointerType === 'pen',
       points: [pt]
     })
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.buttons === 0) return
-    const pt = getLocalPoint(e)
-    if (tool === 'eraser') {
-      eraseAt(pt[0], pt[1])
+    const rect = e.currentTarget.getBoundingClientRect()
+    const isTailEraser = e.pointerType === 'pen' && (e.buttons & 32) !== 0
+    const coalesced = e.nativeEvent.getCoalescedEvents?.()
+    const samples = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent]
+    if (tool === 'eraser' || isTailEraser) {
+      for (const ev of samples) {
+        const pt = getLocalPoint(ev, rect)
+        eraseAt(pt[0], pt[1])
+      }
       return
     }
-    setActiveStroke((prev) => (prev ? { ...prev, points: [...prev.points, pt] } : null))
+    const nextPts = samples.map((ev) => getLocalPoint(ev, rect))
+    setActiveStroke((prev) => (prev ? { ...prev, points: [...prev.points, ...nextPts] } : null))
   }
 
   const handlePointerUp = () => {
@@ -354,10 +372,12 @@ export function InteractivePlayground() {
         <div className="relative flex-1 min-h-[310px]">
           <canvas
             ref={canvasRef}
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
+            style={{ touchAction: 'none' }}
             className="block h-[310px] w-full touch-none cursor-crosshair"
           />
           <div

@@ -39,6 +39,7 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
 
   const onBodyPointerDown = (e: React.PointerEvent) => {
     if (!isSelectMode) return
+    e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -53,6 +54,7 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
 
   const onRotatePointerDown = (e: React.PointerEvent) => {
     if (!isSelectMode) return
+    e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -104,6 +106,7 @@ export function RulerOverlay({ zoom }: RulerOverlayProps) {
         transform: `translate(-50%, -50%) rotate(${ruler.angleDeg}deg)`,
         touchAction: isSelectMode ? 'none' : undefined
       }}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={isSelectMode ? onBodyPointerDown : undefined}
       onPointerMove={isSelectMode ? onPointerMove : undefined}
       onPointerUp={isSelectMode ? onPointerUp : undefined}

@@ -30,6 +30,7 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
 
   const startDrag = (mode: 'move' | 'rotate' | 'resize') => (e: React.PointerEvent) => {
     if (!isSelectMode) return
+    e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     dragRef.current = {
@@ -79,6 +80,7 @@ export function ProtractorOverlay({ zoom }: ProtractorOverlayProps) {
         transform: `translate(-50%, -50%) rotate(${protractor.angleDeg}deg)`,
         touchAction: isSelectMode ? 'none' : undefined
       }}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={isSelectMode ? startDrag('move') : undefined}
       onPointerMove={isSelectMode ? onPointerMove : undefined}
       onPointerUp={isSelectMode ? onPointerUp : undefined}

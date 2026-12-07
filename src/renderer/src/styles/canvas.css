@@ -52,6 +52,15 @@ body {
   font-feature-settings: "tnum" 1, "cv02" 1, "cv03" 1;
 }
 
+/* Instant zero-delay stylus & touch taps on every button, switch, and slider */
+button,
+[role="button"],
+[role="switch"],
+[role="slider"],
+select {
+  touch-action: manipulation;
+}
+
 /* Crisp keyboard focus rings */
 :focus-visible {
   outline: 2px solid var(--accent);

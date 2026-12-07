@@ -40,9 +40,13 @@ export function DocumentCanvas() {
   const [editingPageNum, setEditingPageNum] = useState(false)
   const [pageInput, setPageInput] = useState('')
   const [spacePanning, setSpacePanning] = useState(false)
-  const panDragRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(
-    null
-  )
+  const panDragRef = useRef<{
+    pointerId: number
+    x: number
+    y: number
+    scrollLeft: number
+    scrollTop: number
+  } | null>(null)
 
   const pages = activeDoc?.manifest.pages ?? []
   const pdfRelPath = activeDoc?.pdfRelPath ?? null
@@ -202,14 +206,16 @@ export function DocumentCanvas() {
     }
   }
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePanPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const wantsPan =
       e.button === 1 || (e.button === 0 && (spacePanning || activeTool === 'pan'))
     if (!wantsPan) return
     e.preventDefault()
     const el = scrollRef.current
     if (!el) return
+    el.setPointerCapture(e.pointerId)
     panDragRef.current = {
+      pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
       scrollLeft: el.scrollLeft,
@@ -217,18 +223,25 @@ export function DocumentCanvas() {
     }
   }
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handlePanPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = panDragRef.current
     const el = scrollRef.current
-    if (!drag || !el) return
+    if (!drag || drag.pointerId !== e.pointerId || !el) return
     if (!panningLock) {
       el.scrollLeft = drag.scrollLeft - (e.clientX - drag.x)
     }
     el.scrollTop = drag.scrollTop - (e.clientY - drag.y)
   }
 
-  const handleMouseUp = () => {
+  const handlePanPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
     panDragRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // Ignore if already released
+    }
   }
 
   const handlePageJumpSubmit = (e: React.FormEvent) => {
@@ -253,10 +266,11 @@ export function DocumentCanvas() {
         ref={scrollRef}
         onScroll={handleScroll}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        onPointerDown={handlePanPointerDown}
+        onPointerMove={handlePanPointerMove}
+        onPointerUp={handlePanPointerUp}
+        onPointerCancel={handlePanPointerUp}
+        style={{ touchAction: isPanCursor ? 'none' : undefined }}
         className={`h-full w-full overflow-auto ${
           panningLock ? 'overflow-x-hidden' : ''
         } ${isPanCursor ? 'cursor-grab active:cursor-grabbing' : ''}`}

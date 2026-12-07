@@ -109,3 +109,11 @@ body {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+button,
+[role="button"],
+[role="switch"],
+[role="slider"],
+select {
+  touch-action: manipulation;
+}

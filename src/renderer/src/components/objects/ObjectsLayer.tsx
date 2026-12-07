@@ -431,6 +431,7 @@ function TextBoxNode({
       {/* Full-Width Stylus-Friendly Top Drag Bar (grab anywhere along top to move cleanly!) */}
       {showControls && (
         <div
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={startDrag('move')}
           style={{ touchAction: 'none' }}
           title="Drag anywhere on this bar to move Text Box"
@@ -472,6 +473,7 @@ function TextBoxNode({
         (['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
           <div
             key={corner}
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={startDrag(corner)}
             style={{ touchAction: 'none' }}
             title="Drag corner to resize"
@@ -780,6 +782,9 @@ function StickyNoteNode({
           zIndex: item.zIndex,
           touchAction: interactive ? 'none' : undefined
         }}
+        onContextMenu={(e) => {
+          if (interactive) e.preventDefault()
+        }}
         onPointerDown={interactive ? startDrag('move') : undefined}
         onPointerMove={interactive ? onMove : undefined}
         onPointerUp={() => (dragRef.current = null)}
@@ -1025,6 +1030,9 @@ function ImageNode({
           opacity: ghostPos ? 0.18 : 1,
           touchAction: interactive ? 'none' : undefined
         }}
+        onContextMenu={(e) => {
+          if (interactive) e.preventDefault()
+        }}
         onPointerDown={interactive ? startDrag('move') : undefined}
         onPointerMove={(e) => {
           const d = dragRef.current
@@ -1032,7 +1040,7 @@ function ImageNode({
           e.stopPropagation()
           const dxPx = e.clientX - d.sx
           const dyPx = e.clientY - d.sy
-          if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) d.moved = true
+          if (Math.abs(dxPx) > 4 || Math.abs(dyPx) > 4) d.moved = true
 
           if (d.mode === 'move') {
             if (d.moved) {

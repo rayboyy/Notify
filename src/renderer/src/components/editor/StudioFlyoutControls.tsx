@@ -56,7 +56,9 @@ export function PrecisionSlider({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
+          e.preventDefault()
           e.stopPropagation()
           e.currentTarget.setPointerCapture(e.pointerId)
           draggingRef.current = true
