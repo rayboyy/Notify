@@ -4,7 +4,12 @@ import { useToolStore } from '@renderer/stores/toolStore'
 interface LaserPoint {
   x: number
   y: number
-  t: number
+}
+
+interface LaserTrail {
+  points: LaserPoint[]
+  /** Timestamp when the user lifted the pen; null while actively drawing */
+  releasedAt: number | null
 }
 
 interface LaserOverlayProps {
@@ -12,11 +17,14 @@ interface LaserOverlayProps {
   height: number
 }
 
-const TRAIL_LIFETIME_MS = 780
+/** Linger at full brightness after lifting pen so complete circles/diagrams stay readable */
+const HOLD_DURATION_MS = 950
+/** Smooth cubic fade-out duration after the hold period */
+const FADE_DURATION_MS = 850
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '')
-  if (clean.length !== 6) return [239, 68, 68]
+  if (clean.length !== 6) return [255, 30, 45]
   return [
     parseInt(clean.slice(0, 2), 16),
     parseInt(clean.slice(2, 4), 16),
@@ -25,88 +33,57 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /**
- * 1-pass Gaussian smoothing for silky presenter curves with zero corners.
+ * 2-pass Gaussian smoothing for silky, effortless neon curves with zero jaggedness.
  */
-function smoothLaserPoints(pts: LaserPoint[]): LaserPoint[] {
+function smoothPoints(pts: LaserPoint[]): LaserPoint[] {
   const n = pts.length
   if (n <= 2) return pts
-  const out: LaserPoint[] = new Array(n)
-  out[0] = pts[0]
-  out[n - 1] = pts[n - 1]
-  for (let i = 1; i < n - 1; i++) {
-    out[i] = {
-      x: pts[i - 1].x * 0.25 + pts[i].x * 0.5 + pts[i + 1].x * 0.25,
-      y: pts[i - 1].y * 0.25 + pts[i].y * 0.5 + pts[i + 1].y * 0.25,
-      t: pts[i].t
+
+  const pass = (src: LaserPoint[]): LaserPoint[] => {
+    const out: LaserPoint[] = new Array(n)
+    out[0] = src[0]
+    out[n - 1] = src[n - 1]
+    for (let i = 1; i < n - 1; i++) {
+      out[i] = {
+        x: src[i - 1].x * 0.25 + src[i].x * 0.5 + src[i + 1].x * 0.25,
+        y: src[i - 1].y * 0.25 + src[i].y * 0.5 + src[i + 1].y * 0.25
+      }
     }
+    return out
   }
-  return out
+
+  return pass(pass(pts))
 }
 
 /**
- * Builds ONE single closed tapered ribbon Path2D from a smooth trail.
- * Filling a single unified polygon eliminates 100% of overlapping segment-cap dots/beads!
+ * Builds ONE continuous C² midpoint-quadratic Path2D for a trail.
+ * Stroking a single unified path guarantees zero beaded dots or joint blobs!
  */
-function buildTaperedRibbonPath(
-  pts: LaserPoint[],
-  now: number,
-  maxHalfWidth: number
-): Path2D | null {
+function buildSmoothPath(pts: LaserPoint[]): Path2D | null {
   const n = pts.length
-  if (n < 2) return null
-
-  const leftEdge: Array<[number, number]> = []
-  const rightEdge: Array<[number, number]> = []
-
-  for (let i = 0; i < n; i++) {
-    const p = pts[i]
-    const age = Math.max(0, 1 - (now - p.t) / TRAIL_LIFETIME_MS)
-    // Smooth taper from 0 at tail -> full width at head
-    const indexFactor = i / (n - 1)
-    const r = maxHalfWidth * Math.pow(age, 1.35) * Math.pow(indexFactor, 0.55)
-
-    // Tangent vector
-    const prev = pts[Math.max(0, i - 1)]
-    const next = pts[Math.min(n - 1, i + 1)]
-    const dx = next.x - prev.x
-    const dy = next.y - prev.y
-    const len = Math.hypot(dx, dy) || 1
-    const nx = -dy / len
-    const ny = dx / len
-
-    leftEdge.push([p.x + nx * r, p.y + ny * r])
-    rightEdge.push([p.x - nx * r, p.y - ny * r])
-  }
-
+  if (n === 0) return null
   const path = new Path2D()
-  path.moveTo(leftEdge[0][0], leftEdge[0][1])
 
-  // Forward along left edge (smooth quadratic midpoints)
-  for (let i = 1; i < leftEdge.length - 1; i++) {
-    const [cx, cy] = leftEdge[i]
-    const [nx, ny] = leftEdge[i + 1]
-    path.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5)
+  if (n === 1) {
+    path.moveTo(pts[0].x, pts[0].y)
+    path.lineTo(pts[0].x + 0.01, pts[0].y + 0.01)
+    return path
   }
-  const lastL = leftEdge[leftEdge.length - 1]
-  const lastP = pts[n - 1]
-  const lastR = rightEdge[rightEdge.length - 1]
-  path.lineTo(lastL[0], lastL[1])
-  // Rounded head cap
-  path.quadraticCurveTo(
-    lastP.x + (lastP.x - pts[n - 2].x) * 0.15,
-    lastP.y + (lastP.y - pts[n - 2].y) * 0.15,
-    lastR[0],
-    lastR[1]
-  )
 
-  // Backward along right edge (smooth quadratic midpoints)
-  for (let i = rightEdge.length - 2; i > 0; i--) {
-    const [cx, cy] = rightEdge[i]
-    const [nx, ny] = rightEdge[i - 1]
-    path.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5)
+  const s = smoothPoints(pts)
+  path.moveTo(s[0].x, s[0].y)
+
+  if (n === 2) {
+    path.lineTo(s[1].x, s[1].y)
+    return path
   }
-  path.lineTo(rightEdge[0][0], rightEdge[0][1])
-  path.closePath()
+
+  for (let i = 1; i < n - 1; i++) {
+    const midX = (s[i].x + s[i + 1].x) * 0.5
+    const midY = (s[i].y + s[i + 1].y) * 0.5
+    path.quadraticCurveTo(s[i].x, s[i].y, midX, midY)
+  }
+  path.lineTo(s[n - 1].x, s[n - 1].y)
   return path
 }
 
@@ -116,9 +93,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const laserColor = useToolStore((s) => s.laserColor)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  // Store separate trails so lifting and starting elsewhere NEVER connects or leaves stray dots!
-  const trailsRef = useRef<LaserPoint[][]>([])
-  const activeTrailRef = useRef<LaserPoint[] | null>(null)
+  const trailsRef = useRef<LaserTrail[]>([])
+  const activeTrailRef = useRef<LaserTrail | null>(null)
   const cursorRef = useRef<{ x: number; y: number } | null>(null)
   const pointerDownRef = useRef(false)
   const rafRef = useRef<number | null>(null)
@@ -146,62 +122,76 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       if (!ctx) return
       const now = performance.now()
 
-      // Prune expired points from each independent trail cleanly
-      const aliveTrails: LaserPoint[][] = []
+      // Keep trails alive while actively drawing or within HOLD + FADE window
+      const alive: LaserTrail[] = []
       for (const trail of trailsRef.current) {
-        const kept = trail.filter((p) => now - p.t < TRAIL_LIFETIME_MS)
-        if (kept.length > 0) {
-          if (trail === activeTrailRef.current) activeTrailRef.current = kept
-          aliveTrails.push(kept)
-        } else if (trail === activeTrailRef.current) {
-          activeTrailRef.current = null
+        if (trail.releasedAt === null) {
+          alive.push(trail)
+        } else {
+          const elapsed = now - trail.releasedAt
+          if (elapsed < HOLD_DURATION_MS + FADE_DURATION_MS) {
+            alive.push(trail)
+          }
         }
       }
-      trailsRef.current = aliveTrails
+      trailsRef.current = alive
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
 
-      // 1. Render silky single-pass tapered ribbons (ZERO beaded dots, ZERO muddy spread!)
+      // 1. Render GoodNotes-style 3-layer glowing neon tube (outer bloom -> vivid tube -> crisp white core)
       if (laserMode === 'comet') {
-        for (const rawTrail of aliveTrails) {
-          if (rawTrail.length < 2) continue
-          const smoothed = smoothLaserPoints(rawTrail)
-          const headAge = Math.max(0, 1 - (now - smoothed[smoothed.length - 1].t) / TRAIL_LIFETIME_MS)
-          if (headAge <= 0.01) continue
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
 
-          // Tight soft outer glow (single unified polygon — zero overlapping dot artifacts!)
-          const glowPath = buildTaperedRibbonPath(smoothed, now, 6.5)
-          if (glowPath) {
-            ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(0.22 * headAge).toFixed(3)})`
-            ctx.fill(glowPath)
-          }
+        for (const trail of alive) {
+          const path = buildSmoothPath(trail.points)
+          if (!path) continue
 
-          // Crisp vivid colored beam
-          const corePath = buildTaperedRibbonPath(smoothed, now, 3.2)
-          if (corePath) {
-            ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(0.95 * headAge).toFixed(3)})`
-            ctx.fill(corePath)
+          let alpha = 1
+          if (trail.releasedAt !== null) {
+            const elapsed = now - trail.releasedAt
+            if (elapsed > HOLD_DURATION_MS) {
+              const t = Math.min(1, (elapsed - HOLD_DURATION_MS) / FADE_DURATION_MS)
+              // Gentle smooth cubic ease-out fade
+              alpha = Math.pow(1 - t, 2)
+            }
           }
+          if (alpha <= 0.01) continue
 
-          // Razor-sharp white-hot inner filament
-          const innerPath = buildTaperedRibbonPath(smoothed, now, 1.35)
-          if (innerPath) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${(0.92 * headAge).toFixed(3)})`
-            ctx.fill(innerPath)
-          }
+          ctx.save()
+          ctx.globalAlpha = alpha
+
+          // Pass 1: Soft luminous neon outer bloom
+          ctx.shadowColor = `rgba(${r}, ${g}, ${b}, 0.92)`
+          ctx.shadowBlur = 12
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.85)`
+          ctx.lineWidth = 6.2
+          ctx.stroke(path)
+
+          // Pass 2: Saturated crisp neon jacket
+          ctx.shadowBlur = 0
+          ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`
+          ctx.lineWidth = 4.8
+          ctx.stroke(path)
+
+          // Pass 3: Pure white-hot glowing center filament
+          ctx.strokeStyle = '#ffffff'
+          ctx.lineWidth = 2.0
+          ctx.stroke(path)
+
+          ctx.restore()
         }
       }
 
-      // 2. Single clean presenter dot strictly at the live cursor position (NEVER duplicated!)
+      // 2. Crisp glowing presenter tip strictly at the live cursor position
       const cur = cursorRef.current
       if (cur) {
-        // Tight focused radial aura (clean, never muddy)
         const auraR = laserMode === 'halo' ? 22 : 12
         const grad = ctx.createRadialGradient(cur.x, cur.y, 1, cur.x, cur.y, auraR)
-        grad.addColorStop(0, `rgba(255, 255, 255, 1)`)
-        grad.addColorStop(0.28, `rgba(${r}, ${g}, ${b}, 0.92)`)
-        grad.addColorStop(0.62, `rgba(${r}, ${g}, ${b}, 0.22)`)
+        grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
+        grad.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`)
+        grad.addColorStop(0.66, `rgba(${r}, ${g}, ${b}, 0.24)`)
         grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`)
 
         ctx.fillStyle = grad
@@ -210,22 +200,21 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         ctx.fill()
 
         if (laserMode === 'halo') {
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.88)`
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.9)`
           ctx.lineWidth = 2
           ctx.beginPath()
           ctx.arc(cur.x, cur.y, pointerDownRef.current ? 18 : 15, 0, Math.PI * 2)
           ctx.stroke()
         }
 
-        // Crisp glowing pinhead
         ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
         ctx.beginPath()
-        ctx.arc(cur.x, cur.y, pointerDownRef.current ? 4.5 : 3.8, 0, Math.PI * 2)
+        ctx.arc(cur.x, cur.y, pointerDownRef.current ? 4.2 : 3.6, 0, Math.PI * 2)
         ctx.fill()
 
         ctx.fillStyle = '#ffffff'
         ctx.beginPath()
-        ctx.arc(cur.x, cur.y, pointerDownRef.current ? 2.1 : 1.7, 0, Math.PI * 2)
+        ctx.arc(cur.x, cur.y, pointerDownRef.current ? 2.0 : 1.7, 0, Math.PI * 2)
         ctx.fill()
       }
 
@@ -242,33 +231,48 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
 
   const pushSamples = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const now = performance.now()
-    const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
+    const coalesced = e.nativeEvent.getCoalescedEvents?.()
+    const samples = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent]
 
-    for (const ce of coalesced) {
+    for (const ce of samples) {
       const x = ce.clientX - rect.left
       const y = ce.clientY - rect.top
       cursorRef.current = { x, y }
 
       if (pointerDownRef.current && laserMode === 'comet') {
         if (!activeTrailRef.current) {
-          const fresh: LaserPoint[] = []
+          const fresh: LaserTrail = { points: [], releasedAt: null }
           activeTrailRef.current = fresh
           trailsRef.current.push(fresh)
         }
-        const trail = activeTrailRef.current
-        const last = trail[trail.length - 1]
-        if (!last || Math.hypot(x - last.x, y - last.y) >= 2.2) {
-          trail.push({ x, y, t: now })
+        const pts = activeTrailRef.current.points
+        const last = pts[pts.length - 1]
+        if (!last || Math.hypot(x - last.x, y - last.y) >= 2.0) {
+          pts.push({ x, y })
         }
       }
     }
   }
 
+  const releaseTrail = () => {
+    pointerDownRef.current = false
+    const now = performance.now()
+    // Start fade timer on the active stroke (and refresh any recently drawn strokes so multi-stroke doodles fade smoothly together!)
+    for (const t of trailsRef.current) {
+      if (t.releasedAt === null) {
+        t.releasedAt = now
+      }
+    }
+    activeTrailRef.current = null
+  }
+
   return (
     <canvas
       ref={canvasRef}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
         pointerDownRef.current = true
         const rect = e.currentTarget.getBoundingClientRect()
@@ -276,20 +280,20 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         const y = e.clientY - rect.top
         cursorRef.current = { x, y }
         if (laserMode === 'comet') {
-          const fresh: LaserPoint[] = [{ x, y, t: performance.now() }]
+          // Keep any still-bright trails paused while drawing a multi-stroke callout/doodle!
+          for (const t of trailsRef.current) {
+            if (t.releasedAt !== null && performance.now() - t.releasedAt < HOLD_DURATION_MS) {
+              t.releasedAt = null
+            }
+          }
+          const fresh: LaserTrail = { points: [{ x, y }], releasedAt: null }
           activeTrailRef.current = fresh
           trailsRef.current.push(fresh)
         }
       }}
       onPointerMove={pushSamples}
-      onPointerUp={() => {
-        pointerDownRef.current = false
-        activeTrailRef.current = null
-      }}
-      onPointerCancel={() => {
-        pointerDownRef.current = false
-        activeTrailRef.current = null
-      }}
+      onPointerUp={releaseTrail}
+      onPointerCancel={releaseTrail}
       onPointerLeave={() => {
         if (!pointerDownRef.current) cursorRef.current = null
       }}
