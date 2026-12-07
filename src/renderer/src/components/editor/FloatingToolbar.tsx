@@ -21,7 +21,6 @@ import {
   Shapes,
   ShieldCheck,
   Sigma,
-  Sparkles,
   Square,
   StickyNote,
   Trash2,
@@ -59,7 +58,39 @@ const SPECTRUM_SWATCHES = [
 const PEN_SIZE_PRESETS = [1.5, 2.5, 4, 6.5, 11]
 const ERASER_SIZE_PRESETS = [10, 18, 28, 40]
 const HL_SIZE_PRESETS = [12, 18, 26, 36]
-const LASER_COLORS = ['#f43f5e', '#ef4444', '#3b82f6', '#10b981', '#a855f7', '#f59e0b']
+const LASER_COLORS = ['#ef4444', '#f43f5e', '#3b82f6', '#10b981', '#a855f7', '#f59e0b']
+
+/** Custom presenter Laser Pointer wand + emitting beam icon (replaces generic Sparkles) */
+function LaserPointerIcon({
+  className = 'h-[18px] w-[18px]',
+  strokeWidth = 1.9
+}: {
+  className?: string
+  strokeWidth?: number
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      {/* Angled presenter wand */}
+      <path d="M4.5 19.5 L13.5 10.5" />
+      <path d="M6.5 17.5 L11.5 12.5" strokeWidth={strokeWidth + 0.8} />
+      {/* Laser emitter dot */}
+      <circle cx="16.5" cy="7.5" r="2" fill="currentColor" stroke="none" />
+      {/* Focused laser rays */}
+      <line x1="16.5" y1="2.5" x2="16.5" y2="4.2" />
+      <line x1="21.5" y1="7.5" x2="19.8" y2="7.5" />
+      <line x1="20.1" y1="3.9" x2="18.9" y2="5.1" />
+      <line x1="20.1" y1="11.1" x2="18.9" y2="9.9" />
+    </svg>
+  )
+}
 
 const POPOVER_ANIM = {
   duration: 0.14,
@@ -514,7 +545,7 @@ export function FloatingToolbar() {
     { id: 'line', label: 'Line', shortcut: 'L', Icon: Minus },
     { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes, hasMenu: true },
     { id: 'lasso', label: 'Lasso', shortcut: 'A', Icon: Lasso, hasMenu: true },
-    { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: Sparkles },
+    { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: LaserPointerIcon as unknown as typeof PenTool },
     { id: 'pan', label: 'Pan', shortcut: 'V', Icon: Hand }
   ]
 
@@ -1147,7 +1178,7 @@ export function FloatingToolbar() {
               <div className="mb-2 rounded-xl bg-[var(--bg-canvas)] p-2.5 ring-1 ring-[var(--border-subtle)]">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
-                    <Sparkles className="h-3.5 w-3.5 text-rose-500" />
+                    <LaserPointerIcon className="h-4 w-4 text-rose-500" />
                     Laser Style
                   </span>
                   <div className="flex items-center gap-1">
