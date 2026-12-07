@@ -17,65 +17,61 @@ export interface PenProfilePreset {
   smoothing: number
   streamline: number
   defaultDash: 'solid' | 'dashed' | 'dotted'
-  uniformQuadratic?: boolean
 }
 
 export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
   ballpoint: {
     id: 'ballpoint',
     label: 'Ballpoint',
-    description: 'Smooth everyday ink, locked to cursor',
-    thinning: 0.12,
-    smoothing: 0.62,
-    streamline: 0.32,
-    defaultDash: 'solid',
-    uniformQuadratic: true
+    description: 'Smooth everyday uniform ink',
+    thinning: 0,
+    smoothing: 0.6,
+    streamline: 0.3,
+    defaultDash: 'solid'
   },
   fountain: {
     id: 'fountain',
     label: 'Fountain',
-    description: 'Responsive expressive nib with flow',
-    thinning: 0.36,
+    description: 'Expressive flowing variable-width nib',
+    thinning: 0.62,
     smoothing: 0.64,
-    streamline: 0.34,
+    streamline: 0.36,
     defaultDash: 'solid'
   },
   brush: {
     id: 'brush',
     label: 'Brush',
-    description: 'Bold dynamic width contrast',
-    thinning: 0.56,
-    smoothing: 0.68,
-    streamline: 0.38,
+    description: 'Bold painterly brush with soft edge',
+    thinning: 0.78,
+    smoothing: 0.72,
+    streamline: 0.42,
     defaultDash: 'solid'
   },
   pencil: {
     id: 'pencil',
     label: 'Pencil',
-    description: 'Crisp matte graphite note feel',
-    thinning: 0.14,
-    smoothing: 0.5,
-    streamline: 0.24,
-    defaultDash: 'solid',
-    uniformQuadratic: true
+    description: 'Textured HB graphite grain on paper',
+    thinning: 0.18,
+    smoothing: 0.45,
+    streamline: 0.2,
+    defaultDash: 'solid'
   },
   technical: {
     id: 'technical',
     label: 'Technical',
-    description: 'Precision drafting line, zero taper',
+    description: 'Ultra-fine precision drafting Micron',
     thinning: 0,
-    smoothing: 0.45,
-    streamline: 0.2,
-    defaultDash: 'solid',
-    uniformQuadratic: true
+    smoothing: 0.35,
+    streamline: 0.14,
+    defaultDash: 'solid'
   },
   calligraphy: {
     id: 'calligraphy',
     label: 'Calligraphy',
-    description: 'Classic chisel reverse contrast',
-    thinning: -0.32,
-    smoothing: 0.62,
-    streamline: 0.32,
+    description: 'True 45° angled flat-chisel italic nib',
+    thinning: 0,
+    smoothing: 0.6,
+    streamline: 0.3,
     defaultDash: 'solid'
   }
 }
@@ -83,10 +79,48 @@ export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
 const pathCache = new Map<string, Path2D>()
 const MAX_PATH_CACHE = 5000
 
+// Cached procedural graphite grain CanvasPattern per color (zero per-frame allocation!)
+const pencilPatternCache = new Map<string, CanvasPattern | null>()
+
+function getPencilPattern(
+  ctx: CanvasRenderingContext2D,
+  color: string
+): CanvasPattern | string {
+  if (pencilPatternCache.has(color)) {
+    return pencilPatternCache.get(color) ?? color
+  }
+  if (typeof document === 'undefined') return color
+  const tile = document.createElement('canvas')
+  tile.width = 48
+  tile.height = 48
+  const tctx = tile.getContext('2d')
+  if (!tctx) return color
+
+  // Deterministic organic graphite paper-tooth texture
+  tctx.fillStyle = color
+  let seed = 1337
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647
+    return (seed - 1) / 2147483646
+  }
+  for (let y = 0; y < 48; y += 2) {
+    for (let x = 0; x < 48; x += 2) {
+      const v = rand()
+      if (v > 0.24) {
+        tctx.globalAlpha = v > 0.65 ? 0.92 : 0.48
+        tctx.fillRect(x, y, 1.7, 1.7)
+      }
+    }
+  }
+  const pattern = ctx.createPattern(tile, 'repeat')
+  if (pencilPatternCache.size > 40) pencilPatternCache.clear()
+  pencilPatternCache.set(color, pattern)
+  return pattern ?? color
+}
+
 /**
  * 2-pass weighted Gaussian point smoothing (0.25 / 0.5 / 0.25 kernel) keeping
  * start & end points pinned exactly where the user started and stopped.
- * Eliminates all micro-elbows and staircase jitter with ZERO trailing lag.
  */
 function smoothPointsGaussian(points: InkPoint[], passes = 2): InkPoint[] {
   const len = points.length
@@ -112,14 +146,13 @@ function smoothPointsGaussian(points: InkPoint[], passes = 2): InkPoint[] {
 }
 
 /**
- * True C2 Zero-Overshoot Midpoint Quadratic B-Spline Path2D (Noteastic / DirectInk feel).
- * Every curve lies strictly inside the convex hull of smoothed points — NEVER kinks or overshoots!
+ * True C2 Zero-Overshoot Midpoint Quadratic B-Spline Path2D.
  */
-function buildSmoothBSplinePath(points: InkPoint[]): Path2D {
+function buildSmoothBSplinePath(points: InkPoint[], passes = 2): Path2D {
   const path = new Path2D()
   const len = points.length
   if (len === 0) return path
-  const pts = len >= 3 ? smoothPointsGaussian(points, 2) : points
+  const pts = len >= 3 && passes > 0 ? smoothPointsGaussian(points, passes) : points
 
   const [x0, y0] = pts[0]
   path.moveTo(x0, y0)
@@ -143,8 +176,33 @@ function buildSmoothBSplinePath(points: InkPoint[]): Path2D {
 }
 
 /**
- * Direct binary Path2D construction from perfect-freehand outline (zero SVG string allocation!).
+ * True fixed-angle 40° Broad-Edge Chisel Calligraphy Ribbon Path2D!
+ * Up-right strokes produce crisp thin hairlines; down-right strokes produce bold italic ribbons.
  */
+function buildCalligraphyChiselPath(points: InkPoint[], size: number): Path2D {
+  const path = new Path2D()
+  const pts = points.length >= 3 ? smoothPointsGaussian(points, 2) : points
+  const n = pts.length
+  if (n < 2) return path
+
+  const halfNib = Math.max(1.8, size * 0.95)
+  const angle = -Math.PI / 4.5 // Classic -40° italic chisel angle
+  const dx = Math.cos(angle) * halfNib
+  const dy = Math.sin(angle) * halfNib
+
+  // Sweep the angled chisel edge across each consecutive segment -> clean filled italic ribbon
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i]
+    const [x1, y1] = pts[i + 1]
+    path.moveTo(x0 - dx, y0 - dy)
+    path.lineTo(x0 + dx, y0 + dy)
+    path.lineTo(x1 + dx, y1 + dy)
+    path.lineTo(x1 - dx, y1 - dy)
+    path.closePath()
+  }
+  return path
+}
+
 function buildOutlinePath2D(outline: number[][]): Path2D {
   const path = new Path2D()
   const len = outline.length
@@ -161,11 +219,12 @@ function buildOutlinePath2D(outline: number[][]): Path2D {
 }
 
 function makeFreehandOptions(stroke: Stroke, hasRealPressure: boolean): StrokeOptions {
+  const isBrush = stroke.tool === 'brush'
   return {
-    size: stroke.size,
-    thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
-    smoothing: Math.max(0.55, stroke.smoothing),
-    streamline: Math.min(0.4, Math.max(0.24, stroke.streamline)),
+    size: isBrush ? stroke.size * 1.65 : stroke.size * 1.15,
+    thinning: isBrush ? 0.78 : Math.max(0.55, stroke.thinning),
+    smoothing: Math.max(0.6, stroke.smoothing),
+    streamline: Math.min(0.44, Math.max(0.28, stroke.streamline)),
     simulatePressure: !hasRealPressure,
     easing: (t) => t,
     start: { cap: true, taper: 0 },
@@ -174,25 +233,27 @@ function makeFreehandOptions(stroke: Stroke, hasRealPressure: boolean): StrokeOp
   }
 }
 
-function shouldUseDirectSpline(stroke: Stroke, hasRealPressure: boolean): boolean {
-  if (stroke.dash !== 'solid') return true
-  if (stroke.tool === 'highlighter') return true
-  if (hasRealPressure && Math.abs(stroke.thinning) > 0.01) return false
-  if (stroke.tool === 'ballpoint' || stroke.tool === 'technical' || stroke.tool === 'pencil') {
-    return true
-  }
-  return Math.abs(stroke.thinning) < 0.01
-}
-
 export function buildStrokePath2D(stroke: Stroke, simulatePressure = true): Path2D {
   const cached = pathCache.get(stroke.id)
   if (cached) return cached
 
   const hasRealPressure = !simulatePressure
-  const smoothedPts = stroke.points.length >= 3 ? smoothPointsGaussian(stroke.points, 2) : stroke.points
-  const path = shouldUseDirectSpline(stroke, hasRealPressure)
-    ? buildSmoothBSplinePath(stroke.points)
-    : buildOutlinePath2D(getStroke(smoothedPts, makeFreehandOptions(stroke, hasRealPressure)))
+  let path: Path2D
+
+  if (stroke.dash !== 'solid' || stroke.tool === 'highlighter' || stroke.tool === 'ballpoint') {
+    path = buildSmoothBSplinePath(stroke.points, 2)
+  } else if (stroke.tool === 'technical') {
+    path = buildSmoothBSplinePath(stroke.points, 1)
+  } else if (stroke.tool === 'pencil') {
+    path = buildSmoothBSplinePath(stroke.points, 1)
+  } else if (stroke.tool === 'calligraphy') {
+    path = buildCalligraphyChiselPath(stroke.points, stroke.size)
+  } else {
+    // Fountain & Brush: expressive variable-width perfect-freehand polygons
+    const smoothedPts =
+      stroke.points.length >= 3 ? smoothPointsGaussian(stroke.points, 2) : stroke.points
+    path = buildOutlinePath2D(getStroke(smoothedPts, makeFreehandOptions(stroke, hasRealPressure)))
+  }
 
   if (pathCache.size >= MAX_PATH_CACHE) {
     pathCache.clear()
@@ -210,8 +271,13 @@ export function clearStrokePathCache(): void {
 }
 
 /**
- * Renders a single committed or live Stroke onto a 2D canvas context scaled to canonical page pts.
- * Live and committed output are 100% pixel-identical (zero post-lift snap or shortening).
+ * Renders each of the 6 pen styles with its own unmistakable physical character:
+ * - Ballpoint: crisp smooth uniform everyday ink
+ * - Fountain: expressive variable-width flowing nib
+ * - Brush: bold painterly brush with soft outer bristle halo
+ * - Pencil: authentic textured HB graphite paper-tooth grain
+ * - Technical: ultra-fine precision drafting Micron (0.68x width, crisp uniform edge)
+ * - Calligraphy: true -40° broad-edge flat-chisel italic ribbon
  */
 export function drawStrokeOnContext(
   ctx: CanvasRenderingContext2D,
@@ -223,23 +289,19 @@ export function drawStrokeOnContext(
 
   ctx.save()
 
-  if (stroke.tool === 'highlighter') {
-    ctx.globalCompositeOperation = options?.isDarkPaper ? 'screen' : stroke.blendMode
-    ctx.globalAlpha = stroke.opacity
-  } else if (stroke.tool === 'pencil') {
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = stroke.opacity * 0.86
-  } else {
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = stroke.opacity
-  }
-
-  // Crisp single-point dot (i-dots, decimal points, quick taps never disappear)
+  // Single-point tap dot
   if (pts.length === 1) {
     const [x, y] = pts[0]
+    ctx.globalAlpha = stroke.tool === 'pencil' ? stroke.opacity * 0.78 : stroke.opacity
     ctx.fillStyle = stroke.color
+    const r =
+      stroke.tool === 'technical'
+        ? Math.max(0.55, stroke.size * 0.34)
+        : stroke.tool === 'brush'
+          ? Math.max(1.2, stroke.size * 0.75)
+          : Math.max(0.75, stroke.size * 0.5)
     ctx.beginPath()
-    ctx.arc(x, y, Math.max(0.75, stroke.size * 0.5), 0, Math.PI * 2)
+    ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
     return
@@ -247,31 +309,114 @@ export function drawStrokeOnContext(
 
   const hasRealPressure = pts.some((p) => p[2] > 0 && p[2] !== 0.5)
 
-  // Silky C2 Quadratic B-Spline centerline stroke (Noteastic DirectInk smoothness!)
-  if (shouldUseDirectSpline(stroke, hasRealPressure)) {
+  // 1. HIGHLIGHTER
+  if (stroke.tool === 'highlighter') {
+    ctx.globalCompositeOperation = options?.isDarkPaper ? 'screen' : stroke.blendMode
+    ctx.globalAlpha = stroke.opacity
     ctx.strokeStyle = stroke.color
     ctx.lineWidth = stroke.size
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
-    if (stroke.dash === 'dashed') {
-      ctx.setLineDash([stroke.size * 3.0, stroke.size * 2.0])
-    } else if (stroke.dash === 'dotted') {
-      ctx.setLineDash([0.1, stroke.size * 2.1])
-    }
-    const path = options?.isLive
-      ? buildSmoothBSplinePath(pts)
-      : buildStrokePath2D(stroke, !hasRealPressure)
+    const path = options?.isLive ? buildSmoothBSplinePath(pts, 2) : buildStrokePath2D(stroke, true)
     ctx.stroke(path)
     ctx.restore()
     return
   }
 
-  // Variable-width expressive ink via Gaussian-smoothed perfect-freehand (zero taper shrink!)
+  // 2. EXPLICIT DASHED / DOTTED MODE (for any pen)
+  if (stroke.dash !== 'solid') {
+    ctx.globalAlpha = stroke.opacity
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = stroke.tool === 'technical' ? Math.max(0.8, stroke.size * 0.7) : stroke.size
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.setLineDash(
+      stroke.dash === 'dashed'
+        ? [stroke.size * 3.0, stroke.size * 2.0]
+        : [0.1, stroke.size * 2.1]
+    )
+    const path = options?.isLive ? buildSmoothBSplinePath(pts, 2) : buildStrokePath2D(stroke, true)
+    ctx.stroke(path)
+    ctx.restore()
+    return
+  }
+
+  // 3. BALLPOINT (Silky uniform everyday gel pen)
+  if (stroke.tool === 'ballpoint') {
+    ctx.globalAlpha = stroke.opacity
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = stroke.size
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    const path = options?.isLive ? buildSmoothBSplinePath(pts, 2) : buildStrokePath2D(stroke, true)
+    ctx.stroke(path)
+    ctx.restore()
+    return
+  }
+
+  // 4. TECHNICAL (Ultra-fine precision Rotring / Micron drafting pen)
+  if (stroke.tool === 'technical') {
+    ctx.globalAlpha = stroke.opacity
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = Math.max(0.75, stroke.size * 0.64)
+    ctx.lineCap = 'butt'
+    ctx.lineJoin = 'miter'
+    ctx.miterLimit = 3
+    const path = options?.isLive ? buildSmoothBSplinePath(pts, 1) : buildStrokePath2D(stroke, true)
+    ctx.stroke(path)
+    ctx.restore()
+    return
+  }
+
+  // 5. PENCIL (Authentic textured HB graphite grain with paper tooth!)
+  if (stroke.tool === 'pencil') {
+    const path = options?.isLive ? buildSmoothBSplinePath(pts, 1) : buildStrokePath2D(stroke, true)
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+
+    // Soft under-tone graphite smudge
+    ctx.globalAlpha = stroke.opacity * 0.24
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = stroke.size * 1.18
+    ctx.stroke(path)
+
+    // Textured paper-tooth graphite core
+    ctx.globalAlpha = stroke.opacity * 0.88
+    ctx.strokeStyle = getPencilPattern(ctx, stroke.color)
+    ctx.lineWidth = stroke.size * 1.05
+    ctx.stroke(path)
+    ctx.restore()
+    return
+  }
+
+  // 6. CALLIGRAPHY (True -40° flat-chisel italic nib — razor-thin upstrokes, bold downstrokes!)
+  if (stroke.tool === 'calligraphy') {
+    ctx.globalAlpha = stroke.opacity
+    ctx.fillStyle = stroke.color
+    const path = options?.isLive
+      ? buildCalligraphyChiselPath(pts, stroke.size)
+      : buildStrokePath2D(stroke, true)
+    ctx.fill(path)
+    ctx.restore()
+    return
+  }
+
+  // 7. FOUNTAIN & BRUSH (Expressive variable-width polygons; Brush adds soft painterly outer edge!)
   const smoothedPts = pts.length >= 3 ? smoothPointsGaussian(pts, 2) : pts
   const path = options?.isLive
     ? buildOutlinePath2D(getStroke(smoothedPts, makeFreehandOptions(stroke, hasRealPressure)))
     : buildStrokePath2D(stroke, !hasRealPressure)
 
+  if (stroke.tool === 'brush') {
+    // Soft outer bristle feather
+    ctx.globalAlpha = stroke.opacity * 0.26
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = Math.max(1.5, stroke.size * 0.42)
+    ctx.lineJoin = 'round'
+    ctx.stroke(path)
+  }
+
+  ctx.globalAlpha = stroke.opacity
   ctx.fillStyle = stroke.color
   ctx.fill(path)
   ctx.restore()
