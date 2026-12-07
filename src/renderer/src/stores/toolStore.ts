@@ -3,6 +3,8 @@ import type { Shape, Stroke } from '@shared/schemas'
 import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
 import type { ProtractorState, RulerState } from '@renderer/lib/shapeEngine'
 
+export const MAX_PINNED_COLORS = 10
+
 export type ActiveToolId =
   | 'pen'
   | 'highlighter'
@@ -208,7 +210,7 @@ export const useToolStore = create<ToolState>((set, get) => ({
       if (raw) {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((x) => typeof x === 'string')) {
-          return parsed
+          return parsed.slice(0, MAX_PINNED_COLORS)
         }
       }
     } catch {
@@ -277,9 +279,12 @@ export const useToolStore = create<ToolState>((set, get) => ({
 
   addColorSwatch: (hex) => {
     const norm = hex.toLowerCase()
-    const current = get().colorSwatches
+    const current = get().colorSwatches.slice(0, MAX_PINNED_COLORS)
     if (!current.some((c) => c.toLowerCase() === norm)) {
-      const next = [...current, hex]
+      const next =
+        current.length < MAX_PINNED_COLORS
+          ? [...current, hex]
+          : [...current.slice(0, MAX_PINNED_COLORS - 1), hex]
       set({ colorSwatches: next })
       try {
         localStorage.setItem('notify:pinned-colors', JSON.stringify(next))
