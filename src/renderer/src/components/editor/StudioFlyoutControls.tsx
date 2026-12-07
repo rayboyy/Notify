@@ -148,51 +148,86 @@ export function CleanSwitch({
 }
 
 /* ============================================================================
-   3. MINIMAL PEN NIB GLYPH
+   3. BESPOKE PHYSICAL PEN NIB ILLUSTRATIONS (Apple PencilKit / GoodNotes Style)
    ============================================================================ */
 
 export function PenStyleGlyph({ styleId }: { styleId: PenStyleId }) {
-  const common = {
-    viewBox: '0 0 36 14',
-    className: 'h-3.5 w-9',
-    fill: 'none'
+  const props = {
+    viewBox: '0 0 24 24',
+    className: 'h-6 w-6',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.7,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const
   }
+
   switch (styleId) {
     case 'ballpoint':
       return (
-        <svg {...common}>
-          <path d="M3 9 C11 3, 25 11, 33 5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+        <svg {...props}>
+          {/* Sleek retractable ballpoint cone + precision roller tip */}
+          <path d="M8.5 21 L8.5 13 L11.1 5.2 C11.4 4.3 12.6 4.3 12.9 5.2 L15.5 13 L15.5 21" />
+          <line x1="8.5" y1="13" x2="15.5" y2="13" />
+          <line x1="10.2" y1="8.2" x2="13.8" y2="8.2" strokeWidth={1.3} />
+          <circle cx="12" cy="3.6" r="0.9" fill="currentColor" stroke="none" />
         </svg>
       )
     case 'fountain':
       return (
-        <svg {...common}>
-          <path d="M3 10 C11 2, 23 12, 33 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          <path d="M10 6 C15 4, 21 9, 26 7" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+        <svg {...props}>
+          {/* Iconic split-tine fountain pen nib with breather hole */}
+          <path d="M9 21 L9 17.5 L15 17.5 L15 21" />
+          <path d="M9.5 17.5 L7.2 11.8 L12 3.2 L16.8 11.8 L14.5 17.5" />
+          <line x1="12" y1="3.4" x2="12" y2="11.2" strokeWidth={1.4} />
+          <circle cx="12" cy="12.2" r="1.35" fill="currentColor" stroke="none" />
         </svg>
       )
     case 'brush':
       return (
-        <svg {...common}>
-          <path d="M3 10 C11 2, 24 12, 33 4" stroke="currentColor" strokeWidth="4.2" strokeLinecap="round" />
+        <svg {...props}>
+          {/* Expressive tapered sable brush bristle + metal ferrule */}
+          <path d="M8.5 21 L8.5 14.5 L15.5 14.5 L15.5 21" />
+          <line x1="8.5" y1="17.5" x2="15.5" y2="17.5" strokeWidth={1.3} />
+          <path
+            d="M9.2 14.5 C8.2 10.6 9.8 6.8 12.4 3.2 C14.9 6.6 15.8 10.6 14.8 14.5 Z"
+            fill="currentColor"
+            fillOpacity={0.18}
+          />
         </svg>
       )
     case 'pencil':
       return (
-        <svg {...common}>
-          <path d="M3 9 C11 4, 25 10, 33 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeOpacity="0.65" />
+        <svg {...props}>
+          {/* Sharpened wooden hexagonal pencil with graphite point */}
+          <path d="M8 21 L8 11.5 L12 3.4 L16 11.5 L16 21" />
+          <path d="M8 11.8 Q10 13 12 11.8 Q14 13 16 11.8" strokeWidth={1.3} />
+          <path d="M10.4 6.6 L12 3.4 L13.6 6.6 Z" fill="currentColor" stroke="none" />
+          <line x1="12" y1="12.5" x2="12" y2="21" strokeWidth={1.2} strokeOpacity={0.45} />
         </svg>
       )
     case 'technical':
       return (
-        <svg {...common}>
-          <line x1="3" y1="7" x2="33" y2="7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        <svg {...props}>
+          {/* Precision stepped tubular drafting needle nib (Micron / Rotring) */}
+          <path d="M8.5 21 L8.5 14.5 L15.5 14.5 L15.5 21" />
+          <path d="M10.1 14.5 L10.1 9.5 L13.9 9.5 L13.9 14.5" />
+          <line x1="12" y1="9.5" x2="12" y2="3.5" strokeWidth={2.1} />
+          <line x1="8.5" y1="17.8" x2="15.5" y2="17.8" strokeWidth={1.3} />
         </svg>
       )
     case 'calligraphy':
       return (
-        <svg {...common}>
-          <path d="M4 11 L13 3 L23 11 L32 3" stroke="currentColor" strokeWidth="2.8" strokeLinecap="square" strokeLinejoin="bevel" />
+        <svg {...props}>
+          {/* Angled flat-chisel calligraphy nib */}
+          <path d="M8.5 21 L8.5 15.5 L15.5 15.5 L15.5 21" />
+          <path
+            d="M9.2 15.5 L8.6 7.4 L15.4 4.2 L14.8 15.5 Z"
+            fill="currentColor"
+            fillOpacity={0.16}
+          />
+          <line x1="8.6" y1="7.4" x2="15.4" y2="4.2" strokeWidth={2.3} />
+          <line x1="12" y1="6.1" x2="12" y2="11.5" strokeWidth={1.3} />
         </svg>
       )
   }
