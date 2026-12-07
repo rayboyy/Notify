@@ -340,6 +340,17 @@ export function VirtualPage({
           }}
         />
 
+        {/* Layer 1b: Placed Images (sit BELOW InkLayer when writing so ink flows cleanly ABOVE images; elevate in Select/Lasso mode) */}
+        {activeEntry && (
+          <ObjectsLayer
+            pageId={page.id}
+            relDir={activeEntry.relDir}
+            notebookId={activeEntry.id}
+            zoom={zoom}
+            layer="images"
+          />
+        )}
+
         {/* Layers 2 & 3: Dual-Canvas High-Speed Digital Ink & Shapes Engine */}
         <InkLayer
           pageId={page.id}
@@ -356,13 +367,14 @@ export function VirtualPage({
           }
         />
 
-        {/* Layer 4: Rich Interactive Objects (Text, Math, Sticky, Images, Voice Notes) */}
+        {/* Layer 4: Foreground Interactive Objects (Text, Math, Sticky Notes, Voice Notes) */}
         {activeEntry && (
           <ObjectsLayer
             pageId={page.id}
             relDir={activeEntry.relDir}
             notebookId={activeEntry.id}
             zoom={zoom}
+            layer="foreground"
           />
         )}
 

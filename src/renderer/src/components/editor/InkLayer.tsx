@@ -962,7 +962,7 @@ export function InkLayer({
 
   return (
     <div
-      className={`absolute inset-0 ${isPassThrough ? 'pointer-events-none' : 'pointer-events-auto'}`}
+      className={`absolute inset-0 z-10 ${isPassThrough ? 'pointer-events-none' : 'pointer-events-auto'}`}
       style={{ touchAction: isPassThrough ? 'auto' : 'none' }}
     >
       {/* Layer 2: Committed Ink & Shapes Canvas */}

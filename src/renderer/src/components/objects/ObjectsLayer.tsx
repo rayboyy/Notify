@@ -44,6 +44,7 @@ interface ObjectsLayerProps {
   relDir: string
   notebookId: string
   zoom: number
+  layer?: 'all' | 'images' | 'foreground'
 }
 
 const TEXT_COLORS = ['#f4f4f6', '#18181b', '#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#c4a7f7']
@@ -1121,19 +1122,30 @@ function ImageNode({
         className={`absolute select-none ${
           interactive ? 'pointer-events-auto cursor-move' : 'pointer-events-none'
         } ${
-          interactive && selected && !ghostPos
-            ? 'ring-2 ring-[var(--accent)]'
-            : interactive && !ghostPos
-              ? 'hover:ring-1 hover:ring-[var(--accent)]/60'
-              : ''
+          interactive && !selected && !ghostPos
+            ? 'hover:ring-2 hover:ring-dashed hover:ring-[var(--accent)]/75'
+            : ''
         }`}
       >
+        {/* Noteastic-Style Crisp Dashed Border + Light Translucent Placement Mat while Selected */}
+        {interactive && selected && !ghostPos && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-2 -z-10 rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--accent)]/12 shadow-[0_0_0_1px_rgba(255,255,255,0.65),0_8px_24px_-8px_rgba(0,0,0,0.22)]"
+          />
+        )}
+
         <img
           src={url}
           alt="Embedded diagram"
           draggable={false}
-          style={{ opacity: item.opacity, borderRadius: item.borderRadius }}
-          className="h-full w-full object-contain"
+          style={{
+            // Semi-transparent while placing/selected so page text & ink underneath remain clearly visible!
+            // Turns 100% solid opaque as soon as placed / switched to Pen.
+            opacity: interactive && selected ? item.opacity * 0.7 : item.opacity,
+            borderRadius: item.borderRadius
+          }}
+          className="h-full w-full object-contain transition-opacity duration-150"
         />
 
         {interactive && selected && !ghostPos && (
@@ -1215,28 +1227,31 @@ function ImageNode({
         )}
       </div>
 
-      {/* Lifted Fixed-Position Portal Ghost — floats ABOVE ALL PAGES when dragging! */}
+      {/* Lifted Fixed-Position Portal Ghost — translucent with crisp dashed border so target page text stays visible! */}
       {ghostPos &&
         createPortal(
           <div
             style={{
               position: 'fixed',
-              left: ghostPos.left,
-              top: ghostPos.top,
-              width: wPx,
-              height: hPx,
+              left: ghostPos.left - 8,
+              top: ghostPos.top - 8,
+              width: wPx + 16,
+              height: hPx + 16,
               zIndex: 9999,
-              transform: 'scale(1.02) translateY(-4px)',
+              padding: 8,
+              transform: 'scale(1.015) translateY(-4px)',
               pointerEvents: 'none',
-              borderRadius: item.borderRadius,
-              boxShadow: '0 24px 48px -12px rgba(0,0,0,0.42), 0 0 0 2px var(--accent)'
+              borderRadius: item.borderRadius + 6,
+              border: '2px dashed var(--accent)',
+              backgroundColor: 'color-mix(in srgb, var(--accent) 14%, rgba(255,255,255,0.35))',
+              boxShadow: '0 24px 48px -12px rgba(0,0,0,0.36)'
             }}
           >
             <img
               src={url}
               alt=""
               draggable={false}
-              style={{ opacity: item.opacity, borderRadius: item.borderRadius }}
+              style={{ opacity: item.opacity * 0.74, borderRadius: item.borderRadius }}
               className="h-full w-full object-contain"
             />
           </div>,
@@ -1356,7 +1371,13 @@ function AudioPinNode({
    MAIN OBJECTS LAYER
    ============================================================================ */
 
-export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerProps) {
+export function ObjectsLayer({
+  pageId,
+  relDir,
+  notebookId,
+  zoom,
+  layer = 'all'
+}: ObjectsLayerProps) {
   const pageData = useAnnotationStore((s) => s.pages[pageId])
   const mutatePage = useAnnotationStore((s) => s.mutatePage)
   const activeTool = useToolStore((s) => s.activeTool)
@@ -1364,10 +1385,12 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
   // Objects can ONLY be selected, moved, resized, or edited in Select/Lasso (or Text) mode!
   // Switching back to Pen/Highlighter/Eraser/etc. immediately deselects & locks all objects.
   const isSelectMode = activeTool === 'lasso' || activeTool === 'text'
+  const showImages = layer === 'all' || layer === 'images'
+  const showForeground = layer === 'all' || layer === 'foreground'
 
   // Clicking anywhere when Text tool is active creates a fresh editable TextBox right there!
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (activeTool !== 'text') return
+    if (!showForeground || activeTool !== 'text') return
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.round((e.clientX - rect.left) / zoom)
     const y = Math.round((e.clientY - rect.top) / zoom)
@@ -1399,14 +1422,20 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
     })
   }
 
+  // Placed images sit BELOW InkLayer (z-[5]) when writing so all ink flows cleanly ABOVE them,
+  // and elevate ABOVE InkLayer (z-[15]) in Select/Lasso mode so they can be selected & moved!
+  const layerZ =
+    layer === 'images' ? (isSelectMode ? 'z-[15]' : 'z-[5]') : 'z-[16]'
+
   return (
     <div
       onClick={handleCanvasClick}
-      className={`absolute inset-0 z-15 ${
-        activeTool === 'text' ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
+      className={`absolute inset-0 ${layerZ} ${
+        showForeground && activeTool === 'text' ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
       }`}
     >
-      {pageData?.images.map((img) => (
+      {showImages &&
+        pageData?.images.map((img) => (
         <ImageNode
           key={img.id}
           item={img}
@@ -1463,7 +1492,8 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
         />
       ))}
 
-      {pageData?.textBoxes.map((tb) => (
+      {showForeground &&
+        pageData?.textBoxes.map((tb) => (
         <TextBoxNode
           key={tb.id}
           item={tb}
@@ -1484,7 +1514,8 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
         />
       ))}
 
-      {pageData?.mathBoxes.map((mb) => (
+      {showForeground &&
+        pageData?.mathBoxes.map((mb) => (
         <MathBoxNode
           key={mb.id}
           item={mb}
@@ -1505,7 +1536,8 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
         />
       ))}
 
-      {pageData?.stickyNotes.map((sn) => (
+      {showForeground &&
+        pageData?.stickyNotes.map((sn) => (
         <StickyNoteNode
           key={sn.id}
           item={sn}
@@ -1526,7 +1558,8 @@ export function ObjectsLayer({ pageId, relDir, notebookId, zoom }: ObjectsLayerP
         />
       ))}
 
-      {pageData?.audioPins.map((ap) => (
+      {showForeground &&
+        pageData?.audioPins.map((ap) => (
         <AudioPinNode
           key={ap.id}
           item={ap}
