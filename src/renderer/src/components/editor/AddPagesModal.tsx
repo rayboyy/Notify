@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog, Popover } from 'radix-ui'
 import { motion } from 'motion/react'
-import { Check, ChevronDown, ChevronUp, FileUp, X } from 'lucide-react'
+import { Check, ChevronDown, FileUp, Minus, Plus, X } from 'lucide-react'
 import type { PaperTemplate } from '@shared/schemas'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { PAPER_COLOR_PRESETS, TEMPLATE_LABELS } from '@renderer/lib/templates'
@@ -10,6 +10,7 @@ import { PaperTemplatePreview } from '@renderer/components/shared/PaperTemplateP
 interface PaperFormatSpec {
   id: string
   label: string
+  subtitle: string
   /** Portrait width in PDF points (72 pt = 1 in) */
   widthPt: number
   /** Portrait height in PDF points */
@@ -17,38 +18,38 @@ interface PaperFormatSpec {
 }
 
 const PAPER_FORMATS: PaperFormatSpec[] = [
-  { id: 'din-a3', label: 'DIN A3', widthPt: 842, heightPt: 1191 },
-  { id: 'din-a4', label: 'DIN A4', widthPt: 595, heightPt: 842 },
-  { id: 'din-a5', label: 'DIN A5', widthPt: 420, heightPt: 595 },
-  { id: 'junior-legal', label: 'Junior Legal', widthPt: 360, heightPt: 576 },
-  { id: 'letter', label: 'Letter', widthPt: 612, heightPt: 792 },
-  { id: 'legal', label: 'Legal', widthPt: 612, heightPt: 1008 },
-  { id: 'tabloid', label: 'Tabloid (Ledger)', widthPt: 792, heightPt: 1224 },
-  { id: 'slide-16-9', label: '16:9 Slide', widthPt: 540, heightPt: 960 }
+  { id: 'din-a3', label: 'DIN A3', subtitle: '297 × 420 mm', widthPt: 842, heightPt: 1191 },
+  { id: 'din-a4', label: 'DIN A4', subtitle: '210 × 297 mm', widthPt: 595, heightPt: 842 },
+  { id: 'din-a5', label: 'DIN A5', subtitle: '148 × 210 mm', widthPt: 420, heightPt: 595 },
+  { id: 'junior-legal', label: 'Junior Legal', subtitle: '5 × 8 in', widthPt: 360, heightPt: 576 },
+  { id: 'letter', label: 'Letter', subtitle: '8.5 × 11 in', widthPt: 612, heightPt: 792 },
+  { id: 'legal', label: 'Legal', subtitle: '8.5 × 14 in', widthPt: 612, heightPt: 1008 },
+  { id: 'tabloid', label: 'Tabloid', subtitle: '11 × 17 in', widthPt: 792, heightPt: 1224 },
+  { id: 'slide-16-9', label: '16:9 Slide', subtitle: 'Widescreen', widthPt: 540, heightPt: 960 }
 ]
 
+/** Apple-style interruptible spring — snappy, crisp, zero wobble */
 const FORMAT_SPRING = {
   type: 'spring' as const,
-  stiffness: 420,
-  damping: 30,
-  mass: 0.75
+  duration: 0.34,
+  bounce: 0.14
 }
 
 /** Portrait page icon */
 function PortraitIcon({ active }: { active: boolean }) {
   return (
     <svg
-      viewBox="0 0 20 24"
+      viewBox="0 0 18 22"
       fill="none"
-      className={`h-5 w-4 ${active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
+      className={`h-4 w-3.5 shrink-0 ${active ? 'text-current' : 'text-[var(--text-muted)]'}`}
     >
       <path
-        d="M3.5 2.5h8.2L16.5 7.3v14.2a1 1 0 0 1-1 1h-12a1 1 0 0 1-1-1v-18a1 1 0 0 1 1-1Z"
+        d="M3 2h7.6L15 6.4V19a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"
         stroke="currentColor"
-        strokeWidth="1.65"
+        strokeWidth="1.7"
         strokeLinejoin="round"
       />
-      <path d="M11.5 2.5v5h5" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+      <path d="M10.5 2v4.5H15" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -57,17 +58,17 @@ function PortraitIcon({ active }: { active: boolean }) {
 function LandscapeIcon({ active }: { active: boolean }) {
   return (
     <svg
-      viewBox="0 0 24 20"
+      viewBox="0 0 22 18"
       fill="none"
-      className={`h-4 w-5 ${active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
+      className={`h-3.5 w-4 shrink-0 ${active ? 'text-current' : 'text-[var(--text-muted)]'}`}
     >
       <path
-        d="M2.5 3.5h14.2l4.8 4.8v8.2a1 1 0 0 1-1 1h-18a1 1 0 0 1-1-1v-12a1 1 0 0 1 1-1Z"
+        d="M2 3h12.6L19 7.4V15a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
         stroke="currentColor"
-        strokeWidth="1.65"
+        strokeWidth="1.7"
         strokeLinejoin="round"
       />
-      <path d="M16.5 3.5v5h5" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+      <path d="M14.5 3v4.5H19" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -109,14 +110,22 @@ export function AddPagesModal({
   const spec = PAPER_FORMATS.find((f) => f.id === formatId) ?? PAPER_FORMATS[1]
   const finalW = orientation === 'portrait' ? spec.widthPt : spec.heightPt
   const finalH = orientation === 'portrait' ? spec.heightPt : spec.widthPt
+  const aspectRatio = finalW / finalH
 
-  // Proportional real-world scaling inside the 204x186 preview box!
-  // Reference max dimension = Tabloid (1224 pt) -> 146 px, so A3 > A4 > A5 > Junior Legal visually!
-  const MAX_REF_PT = 1224
-  const MAX_BOX_PX = 148
-  const scale = MAX_BOX_PX / MAX_REF_PT
-  const previewW = Math.max(46, Math.round(finalW * scale))
-  const previewH = Math.max(46, Math.round(finalH * scale))
+  // Perceptual real-scale sizing inside the 256×236 stage:
+  // A4 fills a bold ~170×120px, A3/Tabloid grows up to ~208×148px, A5/Junior Legal shrinks to ~128×90px!
+  // Uses a gentle sqrt blend so relative physical sizes feel unmistakable while A4 looks substantial & crisp.
+  const longestPt = Math.max(finalW, finalH)
+  const normalizedSize = Math.sqrt(longestPt / 1224) // Tabloid=1.0, A4=0.83, A5=0.70, JuniorLegal=0.68
+  const targetLongestPx = Math.round(normalizedSize * 204)
+  const previewW =
+    aspectRatio >= 1
+      ? Math.min(212, targetLongestPx)
+      : Math.max(76, Math.round(Math.min(184, targetLongestPx) * aspectRatio))
+  const previewH =
+    aspectRatio >= 1
+      ? Math.max(76, Math.round(Math.min(212, targetLongestPx) / aspectRatio))
+      : Math.min(184, targetLongestPx)
 
   const handleCreate = async () => {
     await insertTemplatePage(currentPageIndex, {
@@ -135,97 +144,123 @@ export function AddPagesModal({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content asChild>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="notify-material w-full max-w-[492px] overflow-hidden rounded-2xl shadow-2xl outline-none">
-              {/* Minimalist Body */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              className="notify-material w-full max-w-[548px] overflow-hidden rounded-3xl shadow-2xl outline-none"
+            >
+              {/* Main Content */}
               <div className="p-6">
+                {/* Clean Header */}
                 <div className="mb-5 flex items-center justify-between">
-                  <Dialog.Title className="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">
-                    Add Pages
-                  </Dialog.Title>
+                  <div>
+                    <Dialog.Title className="text-[19px] font-bold tracking-tight text-[var(--text-primary)]">
+                      Add Pages
+                    </Dialog.Title>
+                    <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                      Inserting after Page {currentPageIndex + 1}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={onClose}
                     aria-label="Close Add Pages"
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-4.5 w-4.5" />
                   </button>
                 </div>
 
-                {/* Main 2-Column Stage: Left Morphing Proportional Preview | Right Controls */}
-                <div className="grid grid-cols-[204px_1fr] items-center gap-6">
-                  {/* Left: Real-Scale Spring-Morphing Format Preview Box */}
-                  <div className="relative flex h-[196px] w-[204px] items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)]">
+                {/* 2-Column Hero Stage: Left Generous Morphing Sheet | Right Tactile Controls */}
+                <div className="grid grid-cols-1 items-stretch gap-5 sm:grid-cols-[256px_1fr]">
+                  {/* Left: Tactile Dot-Grid Stage with Large Real-Aspect Morphing Paper Sheet */}
+                  <div
+                    className="relative flex h-[236px] w-full items-center justify-center overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(circle, color-mix(in srgb, var(--text-muted) 22%, transparent) 1px, transparent 1px)',
+                      backgroundSize: '14px 14px'
+                    }}
+                  >
+                    {/* Top-left subtle format pill */}
+                    <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)]">
+                      {spec.label}
+                    </span>
+
+                    {/* Live Spring-Morphing Proportional Sheet */}
                     <motion.div
                       animate={{ width: previewW, height: previewH }}
                       transition={FORMAT_SPRING}
-                      className="overflow-hidden rounded-[6px] shadow-[0_10px_24px_-6px_rgba(0,0,0,0.35)] ring-2 ring-[var(--accent)]"
+                      className="overflow-hidden rounded-[7px] shadow-[0_14px_30px_-8px_rgba(0,0,0,0.34),0_0_0_2px_var(--accent)]"
                       style={{ backgroundColor: paperColor }}
                     >
                       <PaperTemplatePreview
                         template={template}
                         paperColor={paperColor}
+                        aspectRatio={aspectRatio}
                         className="h-full w-full"
                       />
                     </motion.div>
 
-                    {/* Subtle live dimension readout */}
-                    <span className="pointer-events-none absolute bottom-2 right-2.5 text-[10.5px] font-medium text-[var(--text-muted)] tabular-nums">
+                    {/* Bottom-right crisp dimensions badge */}
+                    <span className="pointer-events-none absolute bottom-2 right-2.5 rounded-md bg-[var(--bg-surface)]/90 px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] tabular-nums">
                       {finalW} × {finalH} pt
                     </span>
                   </div>
 
-                  {/* Right: Minimalist Controls */}
-                  <div className="space-y-4">
-                    {/* Orientation Radio Toggle (Portrait vs Landscape) */}
-                    <div className="flex items-center justify-center gap-6 pb-1">
-                      {(
-                        [
-                          { id: 'portrait', label: 'Portrait', Icon: PortraitIcon },
-                          { id: 'landscape', label: 'Landscape', Icon: LandscapeIcon }
-                        ] as const
-                      ).map(({ id, label, Icon }) => {
-                        const active = orientation === id
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => setOrientation(id)}
-                            title={label}
-                            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
-                          >
-                            <span
-                              className={`flex h-5 w-5 items-center justify-center rounded-full border-2 transition-colors ${
+                  {/* Right: Clean Studio Controls */}
+                  <div className="flex flex-col justify-between gap-4 py-0.5">
+                    {/* Orientation Segmented Pill (Portrait | Landscape) */}
+                    <div>
+                      <span className="mb-1.5 block text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Orientation
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                        {(
+                          [
+                            { id: 'portrait', label: 'Portrait', Icon: PortraitIcon },
+                            { id: 'landscape', label: 'Landscape', Icon: LandscapeIcon }
+                          ] as const
+                        ).map(({ id, label, Icon }) => {
+                          const active = orientation === id
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setOrientation(id)}
+                              className={`flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg text-[12.5px] font-semibold transition-all active:scale-[0.97] ${
                                 active
-                                  ? 'border-[var(--accent)] bg-[var(--accent)]'
-                                  : 'border-[var(--border-strong)] bg-transparent'
+                                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                               }`}
                             >
-                              {active && (
-                                <span className="h-2 w-2 rounded-full bg-[var(--accent-fg)]" />
-                              )}
-                            </span>
-                            <Icon active={active} />
-                          </button>
-                        )
-                      })}
+                              <Icon active={active} />
+                              <span>{label}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
 
-                    <div className="h-px bg-[var(--border-subtle)]" />
-
-                    {/* Format Dropdown */}
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[13px] font-medium text-[var(--text-secondary)]">
-                        Format
+                    {/* Format Selector */}
+                    <div>
+                      <span className="mb-1.5 block text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Paper Format
                       </span>
                       <Popover.Root open={formatMenuOpen} onOpenChange={setFormatMenuOpen}>
                         <Popover.Trigger asChild>
                           <button
                             type="button"
-                            className="flex h-9 w-[156px] cursor-pointer items-center justify-between rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
+                            className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3.5 text-[13px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]"
                           >
-                            <span className="truncate">{spec.label}</span>
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                            <span className="flex items-center gap-2 truncate">
+                              <span>{spec.label}</span>
+                              <span className="text-[11.5px] font-normal text-[var(--text-muted)]">
+                                {spec.subtitle}
+                              </span>
+                            </span>
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                           </button>
                         </Popover.Trigger>
                         {formatMenuOpen && (
@@ -233,7 +268,7 @@ export function AddPagesModal({
                             <Popover.Content
                               align="end"
                               sideOffset={6}
-                              className="notify-material z-[80] w-[184px] rounded-xl p-1.5 text-[13px] shadow-2xl outline-none"
+                              className="notify-material z-[80] w-[228px] rounded-2xl p-1.5 text-[13px] shadow-2xl outline-none"
                             >
                               {PAPER_FORMATS.map((fmt) => {
                                 const selected = fmt.id === formatId
@@ -245,7 +280,7 @@ export function AddPagesModal({
                                       setFormatId(fmt.id)
                                       setFormatMenuOpen(false)
                                     }}
-                                    className={`relative flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-[12.5px] font-medium transition-colors ${
+                                    className={`relative flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
                                       selected
                                         ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
                                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -254,9 +289,14 @@ export function AddPagesModal({
                                     {selected && (
                                       <span className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)]" />
                                     )}
-                                    <span className="truncate pl-1">{fmt.label}</span>
+                                    <div className="pl-1">
+                                      <div className="text-[12.5px] font-semibold">{fmt.label}</div>
+                                      <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                                        {fmt.subtitle}
+                                      </div>
+                                    </div>
                                     {selected && (
-                                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" strokeWidth={2.5} />
                                     )}
                                   </button>
                                 )
@@ -267,14 +307,21 @@ export function AddPagesModal({
                       </Popover.Root>
                     </div>
 
-                    <div className="h-px bg-[var(--border-subtle)]" />
-
-                    {/* Pages Count Stepper */}
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-[13px] font-medium text-[var(--text-secondary)]">
-                        Pages
+                    {/* Stylus-Friendly Pages Count Stepper */}
+                    <div>
+                      <span className="mb-1.5 block text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Number of Pages
                       </span>
-                      <div className="flex h-9 w-[112px] items-center justify-between rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5">
+                      <div className="flex h-10 items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1">
+                        <button
+                          type="button"
+                          disabled={pageCount <= 1}
+                          onClick={() => setPageCount((c) => Math.max(1, c - 1))}
+                          aria-label="Decrease pages"
+                          className="flex h-8 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] active:scale-95 disabled:cursor-default disabled:opacity-30"
+                        >
+                          <Minus className="h-4 w-4" strokeWidth={2.2} />
+                        </button>
                         <input
                           type="number"
                           min={1}
@@ -285,41 +332,42 @@ export function AddPagesModal({
                               Math.max(1, Math.min(50, Number.parseInt(e.target.value, 10) || 1))
                             )
                           }
-                          className="w-12 bg-transparent text-[13px] font-semibold text-[var(--text-primary)] tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          className="w-16 bg-transparent text-center text-[14px] font-bold text-[var(--text-primary)] tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                         />
-                        <div className="flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => setPageCount((c) => Math.min(50, c + 1))}
-                            aria-label="Increase pages"
-                            className="flex h-4 w-5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                          >
-                            <ChevronUp className="h-3 w-3" strokeWidth={2.4} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPageCount((c) => Math.max(1, c - 1))}
-                            aria-label="Decrease pages"
-                            className="flex h-4 w-5 cursor-pointer items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                          >
-                            <ChevronDown className="h-3 w-3" strokeWidth={2.4} />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          disabled={pageCount >= 50}
+                          onClick={() => setPageCount((c) => Math.min(50, c + 1))}
+                          aria-label="Increase pages"
+                          className="flex h-8 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] active:scale-95 disabled:cursor-default disabled:opacity-30"
+                        >
+                          <Plus className="h-4 w-4" strokeWidth={2.2} />
+                        </button>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Compact Paper Template & Paper Color Row */}
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+                {/* Paper Template + Paper Color Bar */}
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
                   <Popover.Root open={templateMenuOpen} onOpenChange={setTemplateMenuOpen}>
                     <Popover.Trigger asChild>
                       <button
                         type="button"
-                        className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[12.5px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-[13px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                       >
-                        <span className="h-5 w-4 overflow-hidden rounded-[2px] shadow-xs">
-                          <PaperTemplatePreview template={template} paperColor={paperColor} />
+                        <span
+                          className="shrink-0 overflow-hidden rounded-[3px] shadow-xs"
+                          style={{
+                            width: orientation === 'landscape' ? 24 : 18,
+                            height: orientation === 'landscape' ? 18 : 24
+                          }}
+                        >
+                          <PaperTemplatePreview
+                            template={template}
+                            paperColor={paperColor}
+                            aspectRatio={aspectRatio}
+                          />
                         </span>
                         <span>{TEMPLATE_LABELS[template]}</span>
                         <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -330,9 +378,9 @@ export function AddPagesModal({
                         <Popover.Content
                           align="start"
                           sideOffset={8}
-                          className="notify-material z-[80] w-[348px] rounded-2xl p-3 text-[12px] shadow-2xl outline-none"
+                          className="notify-material z-[80] w-[364px] rounded-2xl p-3 text-[12px] shadow-2xl outline-none"
                         >
-                          <div className="grid max-h-[228px] grid-cols-3 gap-2 overflow-y-auto pr-1">
+                          <div className="grid max-h-[244px] grid-cols-3 gap-2 overflow-y-auto pr-1">
                             {(Object.keys(TEMPLATE_LABELS) as PaperTemplate[]).map((tpl) => {
                               const active = template === tpl
                               return (
@@ -349,11 +397,20 @@ export function AddPagesModal({
                                       : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
                                   }`}
                                 >
-                                  <div className="w-full aspect-[100/136] overflow-hidden rounded-md shadow-xs">
-                                    <PaperTemplatePreview template={tpl} paperColor={paperColor} />
+                                  <div
+                                    className="w-full overflow-hidden rounded-md shadow-xs"
+                                    style={{
+                                      aspectRatio: orientation === 'landscape' ? '136 / 100' : '100 / 136'
+                                    }}
+                                  >
+                                    <PaperTemplatePreview
+                                      template={tpl}
+                                      paperColor={paperColor}
+                                      aspectRatio={aspectRatio}
+                                    />
                                   </div>
                                   <span
-                                    className={`mt-1 w-full truncate text-center text-[10.5px] font-semibold ${
+                                    className={`mt-1.5 w-full truncate text-center text-[10.5px] font-semibold ${
                                       active
                                         ? 'text-[var(--accent)]'
                                         : 'text-[var(--text-secondary)]'
@@ -370,7 +427,8 @@ export function AddPagesModal({
                     )}
                   </Popover.Root>
 
-                  <div className="flex items-center gap-1.5">
+                  {/* Paper Color Swatches */}
+                  <div className="flex items-center gap-2">
                     {PAPER_COLOR_PRESETS.map((c) => {
                       const active = paperColor.toLowerCase() === c.hex.toLowerCase()
                       return (
@@ -379,10 +437,10 @@ export function AddPagesModal({
                           type="button"
                           title={c.label}
                           onClick={() => setPaperColor(c.hex)}
-                          className={`h-5.5 w-5.5 cursor-pointer rounded-full border border-[var(--border-strong)] ${
+                          className={`h-6 w-6 cursor-pointer rounded-full border border-black/25 transition-shadow ${
                             active
                               ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]'
-                              : ''
+                              : 'hover:ring-2 hover:ring-[var(--border-strong)] hover:ring-offset-1 hover:ring-offset-[var(--bg-canvas)]'
                           }`}
                           style={{ backgroundColor: c.hex }}
                         />
@@ -391,38 +449,38 @@ export function AddPagesModal({
                   </div>
                 </div>
 
-                {/* Subtle Import PDF / Image Pages link */}
+                {/* Import PDF / Image Pages Action */}
                 <button
                   type="button"
                   onClick={() => {
                     onClose()
                     onOpenImportPages()
                   }}
-                  className="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] py-2 text-[12px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)]"
+                  className="mt-3 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-strong)] text-[12.5px] font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--text-primary)] active:scale-[0.99]"
                 >
-                  <FileUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <FileUp className="h-4 w-4 text-[var(--accent)]" />
                   Import Pages from PDF or Images...
                 </button>
               </div>
 
-              {/* Minimalist Bottom Action Strip (Create | Cancel) */}
-              <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-6 py-4">
+              {/* Crisp Footer Actions */}
+              <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-6 py-4">
                 <button
                   type="button"
                   onClick={() => void handleCreate()}
-                  className="h-10 cursor-pointer rounded-xl bg-[var(--accent)] text-[13.5px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                  className="h-10.5 cursor-pointer rounded-xl bg-[var(--accent)] text-[13.5px] font-semibold text-[var(--accent-fg)] transition-all hover:opacity-92 active:scale-[0.98]"
                 >
-                  Create
+                  {pageCount === 1 ? 'Create Page' : `Create ${pageCount} Pages`}
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="h-10 cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[13.5px] font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                  className="h-10.5 cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[13.5px] font-semibold text-[var(--text-primary)] transition-all hover:bg-[var(--bg-hover)] active:scale-[0.98]"
                 >
                   Cancel
                 </button>
               </div>
-            </div>
+            </motion.div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

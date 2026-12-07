@@ -11,26 +11,31 @@ function isDarkPaper(hex: string): boolean {
 
 /**
  * Crisp resolution-independent SVG preview of any of Notify's 17 paper templates.
- * Adapts line & margin contrast automatically to the selected paperColor.
+ * Adapts line & margin contrast automatically to paperColor AND dynamically fills
+ * any aspect ratio (Portrait, Landscape, 16:9 Slide, Legal, A3, etc.) edge-to-edge!
  */
 export function PaperTemplatePreview({
   template,
   paperColor = '#ffffff',
+  aspectRatio = 100 / 136,
   className = 'h-full w-full'
 }: {
   template: PaperTemplate
   paperColor?: string
+  /** width / height ratio of the target paper sheet (default: Portrait A4 ~ 0.735) */
+  aspectRatio?: number
   className?: string
 }) {
   const dark = isDarkPaper(paperColor)
   const line = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(37, 99, 235, 0.26)'
   const lineStrong = dark ? 'rgba(255, 255, 255, 0.42)' : 'rgba(37, 99, 235, 0.45)'
   const margin = dark ? 'rgba(244, 114, 182, 0.65)' : 'rgba(225, 29, 72, 0.58)'
-  const dotFill = dark ? 'rgba(255, 255, 255, 0.36)' : 'rgba(37, 99, 235, 0.42)'
+  const dotFill = dark ? 'rgba(255, 255, 255, 0.38)' : 'rgba(37, 99, 235, 0.44)'
 
-  // Standard 100 x 136 A4-ish aspect ratio viewBox
-  const W = 100
-  const H = 136
+  // Keep shorter side = 100 units so line density feels physically consistent in Portrait & Landscape
+  const safeRatio = Math.max(0.45, Math.min(2.4, aspectRatio || 100 / 136))
+  const W = safeRatio >= 1 ? Math.round(100 * safeRatio) : 100
+  const H = safeRatio >= 1 ? 100 : Math.round(100 / safeRatio)
 
   const renderPattern = () => {
     switch (template) {
@@ -41,57 +46,67 @@ export function PaperTemplatePreview({
       case 'ruled-college':
       case 'ruled-wide': {
         const step = template === 'ruled-narrow' ? 7 : template === 'ruled-wide' ? 14 : 10
+        const topStart = Math.round(H * 0.13)
+        const marginX = Math.max(16, Math.round(W * 0.16))
         const lines: number[] = []
-        for (let y = 18; y <= H - 8; y += step) lines.push(y)
+        for (let y = topStart; y <= H - 6; y += step) lines.push(y)
         return (
           <>
             {lines.map((y) => (
               <line key={y} x1={0} y1={y} x2={W} y2={y} stroke={line} strokeWidth={0.9} />
             ))}
-            <line x1={18} y1={0} x2={18} y2={H} stroke={margin} strokeWidth={1.1} />
+            <line x1={marginX} y1={0} x2={marginX} y2={H} stroke={margin} strokeWidth={1.1} />
           </>
         )
       }
 
       case 'cornell': {
+        const headerY = Math.round(H * 0.16)
+        const footerY = Math.round(H * 0.81)
+        const cueX = Math.round(W * 0.28)
         const lines: number[] = []
-        for (let y = 30; y <= 104; y += 9.5) lines.push(y)
+        for (let y = headerY + 8; y <= footerY - 4; y += 9.5) lines.push(y)
+        const sumLines: number[] = []
+        for (let y = footerY + 8; y <= H - 4; y += 8.5) sumLines.push(y)
         return (
           <>
             {lines.map((y) => (
-              <line key={y} x1={30} y1={y} x2={W} y2={y} stroke={line} strokeWidth={0.85} />
+              <line key={y} x1={cueX} y1={y} x2={W} y2={y} stroke={line} strokeWidth={0.85} />
             ))}
-            <line x1={0} y1={22} x2={W} y2={22} stroke={lineStrong} strokeWidth={1.2} />
-            <line x1={30} y1={22} x2={30} y2={110} stroke={margin} strokeWidth={1.2} />
-            <line x1={0} y1={110} x2={W} y2={110} stroke={lineStrong} strokeWidth={1.2} />
-            <line x1={6} y1={120} x2={W - 6} y2={120} stroke={line} strokeWidth={0.85} />
-            <line x1={6} y1={128} x2={W - 6} y2={128} stroke={line} strokeWidth={0.85} />
+            <line x1={0} y1={headerY} x2={W} y2={headerY} stroke={lineStrong} strokeWidth={1.2} />
+            <line x1={cueX} y1={headerY} x2={cueX} y2={footerY} stroke={margin} strokeWidth={1.2} />
+            <line x1={0} y1={footerY} x2={W} y2={footerY} stroke={lineStrong} strokeWidth={1.2} />
+            {sumLines.map((y) => (
+              <line key={`s-${y}`} x1={6} y1={y} x2={W - 6} y2={y} stroke={line} strokeWidth={0.85} />
+            ))}
           </>
         )
       }
 
       case 'separator-margin': {
         const lines: number[] = []
-        for (let y = 16; y <= H - 8; y += 10) lines.push(y)
+        for (let y = 14; y <= H - 6; y += 10) lines.push(y)
+        const marginX = Math.round(W * 0.74)
         return (
           <>
             {lines.map((y) => (
               <line key={y} x1={0} y1={y} x2={W} y2={y} stroke={line} strokeWidth={0.85} />
             ))}
-            <line x1={74} y1={0} x2={74} y2={H} stroke={margin} strokeWidth={1.25} />
+            <line x1={marginX} y1={0} x2={marginX} y2={H} stroke={margin} strokeWidth={1.25} />
           </>
         )
       }
 
       case 'separator-split': {
         const lines: number[] = []
-        for (let y = 16; y <= H - 8; y += 10) lines.push(y)
+        for (let y = 14; y <= H - 6; y += 10) lines.push(y)
+        const midX = Math.round(W / 2)
         return (
           <>
             {lines.map((y) => (
               <line key={y} x1={0} y1={y} x2={W} y2={y} stroke={line} strokeWidth={0.85} />
             ))}
-            <line x1={50} y1={0} x2={50} y2={H} stroke={lineStrong} strokeWidth={1.2} />
+            <line x1={midX} y1={0} x2={midX} y2={H} stroke={lineStrong} strokeWidth={1.2} />
           </>
         )
       }
@@ -134,8 +149,8 @@ export function PaperTemplatePreview({
 
       case 'dot-grid': {
         const dots: Array<[number, number]> = []
-        for (let y = 12; y <= H - 8; y += 11) {
-          for (let x = 10; x <= W - 8; x += 11) {
+        for (let y = 10; y <= H - 6; y += 11) {
+          for (let x = 10; x <= W - 6; x += 11) {
             dots.push([x, y])
           }
         }
@@ -194,30 +209,48 @@ export function PaperTemplatePreview({
       }
 
       case 'columns-2': {
+        const midX = Math.round(W / 2)
         const lines: number[] = []
-        for (let y = 18; y <= H - 10; y += 10) lines.push(y)
+        for (let y = 14; y <= H - 8; y += 10) lines.push(y)
         return (
           <>
             {lines.map((y) => (
               <g key={y}>
-                <line x1={6} y1={y} x2={46} y2={y} stroke={line} strokeWidth={0.85} />
-                <line x1={54} y1={y} x2={94} y2={y} stroke={line} strokeWidth={0.85} />
+                <line x1={6} y1={y} x2={midX - 4} y2={y} stroke={line} strokeWidth={0.85} />
+                <line x1={midX + 4} y1={y} x2={W - 6} y2={y} stroke={line} strokeWidth={0.85} />
               </g>
             ))}
-            <line x1={50} y1={10} x2={50} y2={H - 10} stroke={lineStrong} strokeWidth={1} strokeDasharray="3 2" />
+            <line
+              x1={midX}
+              y1={8}
+              x2={midX}
+              y2={H - 8}
+              stroke={lineStrong}
+              strokeWidth={1}
+              strokeDasharray="3 2"
+            />
           </>
         )
       }
 
       case 'checklist': {
         const rows: number[] = []
-        for (let y = 18; y <= H - 12; y += 13) rows.push(y)
+        for (let y = 16; y <= H - 10; y += 13) rows.push(y)
         return (
           <>
             {rows.map((y) => (
               <g key={y}>
-                <rect x={10} y={y - 5} width={6} height={6} rx={1.2} fill="none" stroke={lineStrong} strokeWidth={1} />
-                <line x1={21} y1={y} x2={90} y2={y} stroke={line} strokeWidth={0.9} />
+                <rect
+                  x={10}
+                  y={y - 5}
+                  width={6}
+                  height={6}
+                  rx={1.2}
+                  fill="none"
+                  stroke={lineStrong}
+                  strokeWidth={1}
+                />
+                <line x1={21} y1={y} x2={W - 10} y2={y} stroke={line} strokeWidth={0.9} />
               </g>
             ))}
           </>
@@ -225,17 +258,34 @@ export function PaperTemplatePreview({
       }
 
       case 'weekly-planner': {
+        const pad = 6
+        const headerH = Math.round(H * 0.11)
+        const topY = pad + headerH + 5
+        const cols = safeRatio >= 1.2 ? 3 : 2
+        const rows = safeRatio >= 1.2 ? 2 : 3
+        const gap = 4
+        const cellW = (W - pad * 2 - gap * (cols - 1)) / cols
+        const cellH = (H - topY - pad - gap * (rows - 1)) / rows
         return (
           <>
-            <rect x={6} y={8} width={88} height={14} rx={2} fill="none" stroke={lineStrong} strokeWidth={1} />
-            {[0, 1, 2].map((row) =>
-              [0, 1].map((col) => (
+            <rect
+              x={pad}
+              y={pad}
+              width={W - pad * 2}
+              height={headerH}
+              rx={2}
+              fill="none"
+              stroke={lineStrong}
+              strokeWidth={1}
+            />
+            {Array.from({ length: rows }, (_, row) =>
+              Array.from({ length: cols }, (_, col) => (
                 <rect
                   key={`${row}-${col}`}
-                  x={6 + col * 46}
-                  y={27 + row * 34}
-                  width={42}
-                  height={30}
+                  x={pad + col * (cellW + gap)}
+                  y={topY + row * (cellH + gap)}
+                  width={cellW}
+                  height={cellH}
                   rx={2.5}
                   fill="none"
                   stroke={lineStrong}
@@ -248,24 +298,28 @@ export function PaperTemplatePreview({
       }
 
       case 'music-staff': {
-        const staves = [16, 46, 76, 106]
+        const count = Math.max(3, Math.floor((H - 16) / 28))
+        const spacing = (H - 22) / count
         return (
           <>
-            {staves.map((baseY) => (
-              <g key={baseY}>
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <line
-                    key={i}
-                    x1={6}
-                    y1={baseY + i * 3.5}
-                    x2={94}
-                    y2={baseY + i * 3.5}
-                    stroke={lineStrong}
-                    strokeWidth={0.8}
-                  />
-                ))}
-              </g>
-            ))}
+            {Array.from({ length: count }, (_, idx) => {
+              const baseY = 14 + idx * spacing
+              return (
+                <g key={idx}>
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <line
+                      key={i}
+                      x1={6}
+                      y1={baseY + i * 3.4}
+                      x2={W - 6}
+                      y2={baseY + i * 3.4}
+                      stroke={lineStrong}
+                      strokeWidth={0.8}
+                    />
+                  ))}
+                </g>
+              )
+            })}
           </>
         )
       }
@@ -275,6 +329,7 @@ export function PaperTemplatePreview({
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
+      preserveAspectRatio="none"
       className={className}
       style={{
         backgroundColor: paperColor,
