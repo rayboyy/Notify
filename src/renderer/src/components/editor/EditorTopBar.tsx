@@ -9,7 +9,6 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
-  FileUp,
   Hand,
   Library,
   Lock,
@@ -21,16 +20,13 @@ import {
   Square,
   Star
 } from 'lucide-react'
-import type { PaperTemplate } from '@shared/schemas'
 import {
   useEditorStore,
   type PdfEyeCareFilter,
   type ReadingLayoutMode
 } from '@renderer/stores/editorStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
-import { PAPER_COLOR_PRESETS, TEMPLATE_LABELS } from '@renderer/lib/templates'
 import { TRANSITION_POPOVER } from '@renderer/lib/motion'
-import { PaperTemplatePreview } from '@renderer/components/shared/PaperTemplatePreview'
 
 const EYE_CARE_OPTIONS: Array<{ id: PdfEyeCareFilter; label: string; desc: string }> = [
   { id: 'original', label: 'Original', desc: 'True source PDF colors' },
@@ -48,11 +44,11 @@ const LAYOUT_OPTIONS: Array<{ id: ReadingLayoutMode; label: string; Icon: typeof
 export function EditorTopBar({
   onToggleSearch,
   onOpenExport,
-  onOpenImportPages
+  onOpenAddPages
 }: {
   onToggleSearch: () => void
   onOpenExport: () => void
-  onOpenImportPages: () => void
+  onOpenAddPages: () => void
 }) {
   const {
     activeDoc,
@@ -74,18 +70,10 @@ export function EditorTopBar({
     togglePanningLock,
     toggleMinimalTopBar,
     setSideDrawer,
-    insertTemplatePage,
     toggleDocFavorite
   } = useEditorStore()
 
-  const [addPageOpen, setAddPageOpen] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
-  const [selectedTemplate, setSelectedTemplate] = useState<PaperTemplate>(
-    activeDoc?.manifest.defaultTemplate ?? 'ruled-college'
-  )
-  const [selectedColor, setSelectedColor] = useState<string>(
-    activeDoc?.manifest.defaultPaperColor ?? '#1b1b22'
-  )
 
   if (!activeDoc) return null
   const { manifest } = activeDoc
@@ -370,111 +358,18 @@ export function EditorTopBar({
           </>
         )}
 
-        {/* Insert Paper Template Page */}
-        <Popover.Root open={addPageOpen} onOpenChange={setAddPageOpen}>
-          <Popover.Trigger asChild>
-            <button
-              type="button"
-              title="Add or Import Page"
-              className={`flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90 ${
-                minimalTopBar ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'
-              }`}
-            >
-              <FilePlus2 className="h-3.5 w-3.5" strokeWidth={2} />
-              {!minimalTopBar && <span>Add Page</span>}
-            </button>
-          </Popover.Trigger>
-          {addPageOpen && (
-            <Popover.Portal>
-              <Popover.Content
-                align="end"
-                sideOffset={8}
-                className="notify-material z-50 w-[348px] rounded-2xl p-4 text-[12px] shadow-2xl outline-none"
-              >
-                <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Insert Paper Template Below Page {currentPageIndex + 1}
-                </p>
-
-                <div className="grid max-h-[240px] grid-cols-3 gap-2 overflow-y-auto pr-1">
-                  {(Object.keys(TEMPLATE_LABELS) as PaperTemplate[]).map((tpl) => {
-                    const active = selectedTemplate === tpl
-                    return (
-                      <button
-                        key={tpl}
-                        type="button"
-                        onClick={() => setSelectedTemplate(tpl)}
-                        className={`flex cursor-pointer flex-col items-center rounded-xl border p-1.5 transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <div className="w-full aspect-[100/136] overflow-hidden rounded-md shadow-xs">
-                          <PaperTemplatePreview template={tpl} paperColor={selectedColor} />
-                        </div>
-                        <span
-                          className={`mt-1.5 w-full truncate text-center text-[10.5px] font-semibold ${
-                            active ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {TEMPLATE_LABELS[tpl]}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-
-                <p className="mb-2 mt-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Paper Color
-                </p>
-                <div className="flex items-center gap-2">
-                  {PAPER_COLOR_PRESETS.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      title={c.label}
-                      onClick={() => setSelectedColor(c.hex)}
-                      className={`h-6.5 w-6.5 cursor-pointer rounded-full border border-[var(--border-strong)] ${
-                        selectedColor === c.hex
-                          ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
-                          : ''
-                      }`}
-                      style={{ backgroundColor: c.hex }}
-                    />
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    void insertTemplatePage(currentPageIndex, {
-                      template: selectedTemplate,
-                      paperColor: selectedColor
-                    })
-                    setAddPageOpen(false)
-                  }}
-                  className="mt-3.5 w-full cursor-pointer rounded-xl bg-[var(--accent)] py-2 text-[12.5px] font-semibold text-[var(--accent-fg)] hover:opacity-90"
-                >
-                  Insert Template Page
-                </button>
-
-                <div className="my-2.5 h-px bg-[var(--border-subtle)]" />
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddPageOpen(false)
-                    onOpenImportPages()
-                  }}
-                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--accent-soft)]"
-                >
-                  <FileUp className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  Import PDF / Image Pages...
-                </button>
-              </Popover.Content>
-            </Popover.Portal>
-          )}
-        </Popover.Root>
+        {/* Open Minimalist Add Pages Dialog (with spring-morphing Format & Orientation preview!) */}
+        <button
+          type="button"
+          onClick={onOpenAddPages}
+          title="Add or Import Pages"
+          className={`flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90 ${
+            minimalTopBar ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'
+          }`}
+        >
+          <FilePlus2 className="h-3.5 w-3.5" strokeWidth={2} />
+          {!minimalTopBar && <span>Add Page</span>}
+        </button>
 
         {/* Distraction-Free "Hide" / "Show" Toggle */}
         <button

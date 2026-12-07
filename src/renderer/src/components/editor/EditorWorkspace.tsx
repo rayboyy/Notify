@@ -9,11 +9,13 @@ import { FloatingToolbar } from './FloatingToolbar'
 import { DocSearchBar } from './DocSearchBar'
 import { ExportModal } from './ExportModal'
 import { ImportPagesModal } from './ImportPagesModal'
+import { AddPagesModal } from './AddPagesModal'
 
 export function EditorWorkspace() {
   const { sideDrawerOpen, minimalTopBar, toggleMinimalTopBar } = useEditorStore()
   const [searchOpen, setSearchOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [addPagesOpen, setAddPagesOpen] = useState(false)
   const [importPagesOpen, setImportPagesOpen] = useState(false)
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export function EditorWorkspace() {
       <EditorTopBar
         onToggleSearch={() => setSearchOpen((v) => !v)}
         onOpenExport={() => setExportOpen(true)}
-        onOpenImportPages={() => setImportPagesOpen(true)}
+        onOpenAddPages={() => setAddPagesOpen(true)}
       />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <AnimatePresence initial={false}>
@@ -58,6 +60,11 @@ export function EditorWorkspace() {
         </AnimatePresence>
       </div>
       <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+      <AddPagesModal
+        open={addPagesOpen}
+        onClose={() => setAddPagesOpen(false)}
+        onOpenImportPages={() => setImportPagesOpen(true)}
+      />
       <ImportPagesModal open={importPagesOpen} onClose={() => setImportPagesOpen(false)} />
     </motion.div>
   )

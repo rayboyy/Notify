@@ -60,7 +60,13 @@ interface EditorState {
 
   insertTemplatePage: (
     afterIndex: number,
-    options?: { template?: PaperTemplate; paperColor?: string }
+    options?: {
+      template?: PaperTemplate
+      paperColor?: string
+      width?: number
+      height?: number
+      count?: number
+    }
   ) => Promise<void>
   insertImportedPages: (
     afterIndex: number,
@@ -259,10 +265,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!activeDoc) return
     const { entry, manifest } = activeDoc
     const refPage = manifest.pages[afterIndex] ?? manifest.pages[0]
-    const width = refPage?.width ?? 595
-    const height = refPage?.height ?? 842
+    const width = Math.max(120, Math.round(options?.width ?? refPage?.width ?? 595))
+    const height = Math.max(120, Math.round(options?.height ?? refPage?.height ?? 842))
+    const count = Math.max(1, Math.min(50, Math.round(options?.count ?? 1)))
 
-    const newPage: PageRef = {
+    const newPages: PageRef[] = Array.from({ length: count }, () => ({
       id: makePageId(),
       kind: 'template',
       template: options?.template ?? manifest.defaultTemplate,
@@ -275,11 +282,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       flag: 'none',
       hasAnnotations: false,
       hasAudio: false
-    }
+    }))
 
     const insertAt = Math.min(Math.max(0, afterIndex + 1), manifest.pages.length)
     const nextPages = [...manifest.pages]
-    nextPages.splice(insertAt, 0, newPage)
+    nextPages.splice(insertAt, 0, ...newPages)
 
     const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
       pages: nextPages
@@ -289,7 +296,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       currentPageIndex: insertAt,
       scrollToPageRequest: { index: insertAt, nonce: Date.now() }
     })
-    toast.success(`Added page ${insertAt + 1}`)
+    toast.success(
+      count === 1
+        ? `Added page ${insertAt + 1}`
+        : `Added ${count} pages starting at Page ${insertAt + 1}`
+    )
   },
 
   insertImportedPages: async (afterIndex, imported) => {
