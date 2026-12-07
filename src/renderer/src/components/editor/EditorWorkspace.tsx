@@ -53,11 +53,13 @@ export function EditorWorkspace() {
         <AnimatePresence initial={false}>
           {sideDrawerOpen && <SideDrawer onOpenImportPages={() => setImportPagesOpen(true)} />}
         </AnimatePresence>
-        <DocumentCanvas />
-        <FloatingToolbar />
-        <AnimatePresence>
-          {searchOpen && <DocSearchBar onClose={() => setSearchOpen(false)} />}
-        </AnimatePresence>
+        <div className="relative flex min-w-0 flex-1 overflow-hidden">
+          <DocumentCanvas />
+          <FloatingToolbar />
+          <AnimatePresence>
+            {searchOpen && <DocSearchBar onClose={() => setSearchOpen(false)} />}
+          </AnimatePresence>
+        </div>
       </div>
       <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
       <AddPagesModal
