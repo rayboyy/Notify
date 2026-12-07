@@ -1,93 +1,120 @@
 import { Dialog } from 'radix-ui'
 import { motion } from 'motion/react'
 import { Keyboard, X } from 'lucide-react'
-import { TRANSITION_MODAL } from '@renderer/lib/motion'
 
 interface ShortcutsModalProps {
   open: boolean
   onClose: () => void
 }
 
-const SHORTCUT_GROUPS = [
+interface ShortcutItem {
+  label: string
+  keys: string[]
+}
+
+const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
   {
-    title: 'Inking & Tools',
+    title: 'Tools',
     items: [
-      ['P (×2 for flyout)', 'Pen Tool & 6 pen styles'],
-      ['H (×2 for flyout)', 'Highlighter Tool'],
-      ['E (×2 for flyout)', 'Eraser & Selective Filters'],
-      ['L', 'Straight Line Tool'],
-      ['S (×2 for flyout)', '16 Geometric Shapes'],
-      ['A (×2 for flyout)', 'Lasso Selection & Filters'],
-      ['T / M / N', 'Text Box / Math LaTeX / Sticky Note'],
-      ['K / R / G', 'Laser Pointer / Ruler / Protractor'],
-      ['V or Space+Drag', 'Pan Canvas']
+      { label: 'Pen', keys: ['P'] },
+      { label: 'Highlighter', keys: ['H'] },
+      { label: 'Eraser', keys: ['E'] },
+      { label: 'Line / Shapes', keys: ['L', 'S'] },
+      { label: 'Select / Lasso', keys: ['A'] },
+      { label: 'Laser Pointer', keys: ['K'] },
+      { label: 'Ruler / Protractor', keys: ['R', 'G'] },
+      { label: 'Text / Math / Sticky', keys: ['T', 'M', 'N'] },
+      { label: 'Pan Canvas', keys: ['V'] }
     ]
   },
   {
-    title: 'Navigation & Actions',
+    title: 'Actions',
     items: [
-      ['Ctrl + K', 'Global Command Palette'],
-      ['Ctrl + F', 'Search inside PDF & Notes'],
-      ['Ctrl + Z / Ctrl + Y', 'Undo / Redo (200 steps)'],
-      ['Ctrl + C / Ctrl + V', 'Copy Vector Selection / Paste Image or Vector'],
-      ['Ctrl + D / Del', 'Duplicate / Delete Selection'],
-      ['Ctrl + + / - / 0', 'Zoom In / Out / Reset 100%'],
-      ['Alt + ← / → or Mouse4/5', 'Library Back / Forward'],
-      ['Ctrl + , / Ctrl + /', 'Settings / Shortcuts Cheat Sheet'],
-      ['F11', 'Toggle Fullscreen Zen Mode']
+      { label: 'Undo / Redo', keys: ['Ctrl', 'Z', 'Y'] },
+      { label: 'Copy / Paste', keys: ['Ctrl', 'C', 'V'] },
+      { label: 'Search Page', keys: ['Ctrl', 'F'] },
+      { label: 'Command Palette', keys: ['Ctrl', 'K'] },
+      { label: 'Zoom In / Out', keys: ['Ctrl', '+', '−'] },
+      { label: 'Hide / Show Top Bar', keys: ['Ctrl', '\\'] },
+      { label: 'Duplicate / Delete', keys: ['Ctrl', 'D'] },
+      { label: 'Settings', keys: ['Ctrl', ','] },
+      { label: 'Fullscreen', keys: ['F11'] }
     ]
   }
 ]
+
+function KeyCap({ children }: { children: string }) {
+  return (
+    <kbd className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 text-[11px] font-semibold text-[var(--text-primary)] shadow-[0_1px_0_var(--border-strong)]">
+      {children}
+    </kbd>
+  )
+}
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content asChild>
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              initial={{ opacity: 0, scale: 0.96, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={TRANSITION_MODAL}
-              className="notify-glass max-h-[84vh] w-full max-w-[660px] overflow-y-auto rounded-2xl p-6"
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              className="notify-material max-h-[86vh] w-full max-w-[600px] overflow-hidden rounded-3xl shadow-2xl outline-none"
             >
-              <div className="flex items-center justify-between">
-                <Dialog.Title className="flex items-center gap-2 text-[16px] font-semibold text-[var(--text-primary)]">
-                  <Keyboard className="h-4.5 w-4.5 text-[var(--accent)]" />
-                  Keyboard Shortcuts &amp; Power Tips
+              {/* Clean Header */}
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
+                <Dialog.Title className="flex items-center gap-2.5 text-[17px] font-bold tracking-tight text-[var(--text-primary)]">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <Keyboard className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                  Keyboard Shortcuts
                 </Dialog.Title>
                 <button
                   type="button"
                   onClick={onClose}
                   aria-label="Close shortcuts"
-                  className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-4.5 w-4.5" />
                 </button>
               </div>
 
-              <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
+              {/* Clean 2-Column Scannable List */}
+              <div className="grid grid-cols-1 gap-6 overflow-y-auto px-6 py-5 sm:grid-cols-2">
                 {SHORTCUT_GROUPS.map((group) => (
                   <div key={group.title}>
-                    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <h3 className="mb-2.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       {group.title}
                     </h3>
-                    <div className="space-y-1.5">
-                      {group.items.map(([keys, desc]) => (
+                    <div className="divide-y divide-[var(--border-subtle)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3">
+                      {group.items.map((item) => (
                         <div
-                          key={keys}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-2.5 py-1.5 text-[12px]"
+                          key={item.label}
+                          className="flex h-10 items-center justify-between gap-3 text-[13px]"
                         >
-                          <span className="text-[var(--text-secondary)]">{desc}</span>
-                          <kbd className="shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
-                            {keys}
-                          </kbd>
+                          <span className="truncate font-medium text-[var(--text-secondary)]">
+                            {item.label}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {item.keys.map((k, idx) => (
+                              <KeyCap key={`${k}-${idx}`}>{k}</KeyCap>
+                            ))}
+                          </div>
                         </div>
                       ))}
                     </div>
                   </div>
                 ))}
+              </div>
+
+              {/* Subtle Footer Tip */}
+              <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-6 py-3 text-center text-[11.5px] text-[var(--text-muted)]">
+                Press a tool key twice (<span className="font-semibold text-[var(--text-secondary)]">P, H, E, S, A</span>) for settings · Hold{' '}
+                <span className="font-semibold text-[var(--text-secondary)]">Space</span> to pan ·{' '}
+                <span className="font-semibold text-[var(--text-secondary)]">Esc</span> to deselect
               </div>
             </motion.div>
           </div>
