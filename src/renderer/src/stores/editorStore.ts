@@ -40,6 +40,7 @@ interface EditorState {
   sideDrawerOpen: boolean
   sideDrawerTab: SideDrawerTab
   outline: PdfOutlineItem[]
+  minimalTopBar: boolean
 
   openDocument: (entry: LibraryNotebookEntry) => Promise<void>
   closeDocument: () => Promise<void>
@@ -54,6 +55,7 @@ interface EditorState {
   toggleZoomLock: () => void
   togglePanningLock: () => void
   toggleTextSelection: () => void
+  toggleMinimalTopBar: () => void
   setSideDrawer: (open: boolean, tab?: SideDrawerTab) => void
 
   insertTemplatePage: (
@@ -87,6 +89,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   sideDrawerOpen: false,
   sideDrawerTab: 'pages',
   outline: [],
+  minimalTopBar: (() => {
+    try {
+      return localStorage.getItem('notify:minimalTopBar') === '1'
+    } catch {
+      return false
+    }
+  })(),
 
   openDocument: async (entry) => {
     try {
@@ -228,6 +237,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return { panningLock: !s.panningLock }
     }),
   toggleTextSelection: () => set((s) => ({ textSelectionEnabled: !s.textSelectionEnabled })),
+  toggleMinimalTopBar: () =>
+    set((s) => {
+      const next = !s.minimalTopBar
+      try {
+        localStorage.setItem('notify:minimalTopBar', next ? '1' : '0')
+      } catch {
+        // Ignore storage quota issues
+      }
+      return { minimalTopBar: next }
+    }),
   setSideDrawer: (open, tab) =>
     set((s) => ({
       sideDrawerOpen: open,

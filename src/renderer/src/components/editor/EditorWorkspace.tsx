@@ -11,7 +11,7 @@ import { ExportModal } from './ExportModal'
 import { ImportPagesModal } from './ImportPagesModal'
 
 export function EditorWorkspace() {
-  const { sideDrawerOpen } = useEditorStore()
+  const { sideDrawerOpen, minimalTopBar, toggleMinimalTopBar } = useEditorStore()
   const [searchOpen, setSearchOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [importPagesOpen, setImportPagesOpen] = useState(false)
@@ -24,11 +24,14 @@ export function EditorWorkspace() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault()
         void window.notifyAPI.export.printWindow()
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault()
+        toggleMinimalTopBar()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [toggleMinimalTopBar])
 
   return (
     <motion.div
@@ -38,7 +41,7 @@ export function EditorWorkspace() {
       transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
       className="absolute inset-0 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
     >
-      <TabBar />
+      {!minimalTopBar && <TabBar />}
       <EditorTopBar
         onToggleSearch={() => setSearchOpen((v) => !v)}
         onOpenExport={() => setExportOpen(true)}
