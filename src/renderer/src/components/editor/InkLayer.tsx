@@ -57,6 +57,9 @@ export function InkLayer({
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const activeTool = useToolStore((s) => s.activeTool)
+  const penSize = useToolStore((s) => s.penSize)
+  const highlighterSize = useToolStore((s) => s.highlighterSize)
+  const activeColor = useToolStore((s) => s.activeColor)
   const eraserSize = useToolStore((s) => s.eraserSize)
   const stylusOnly = useToolStore((s) => s.stylusOnly)
   const setClipboard = useToolStore((s) => s.setClipboard)
@@ -89,6 +92,7 @@ export function InkLayer({
   const [renderZoom, setRenderZoom] = useState(zoom)
   const draggingSelectionRef = useRef(false)
   const eraserCursorRef = useRef<HTMLDivElement | null>(null)
+  const penNibCursorRef = useRef<HTMLDivElement | null>(null)
   const cachedRectRef = useRef<DOMRect | null>(null)
   const liveRafRef = useRef<number | null>(null)
   const eraseRafRef = useRef<number | null>(null)
@@ -306,15 +310,16 @@ export function InkLayer({
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * heightPt
     const toolState = useToolStore.getState()
 
-    // Full Windows Microsoft Pen Protocol (MPP) pressure + tiltX / tiltY integration
+    // Full Windows Microsoft Pen Protocol (MPP) / Huion / Wacom pressure + tilt integration
+    // Mapped through a natural ink curve (0.44..1.0) so light Huion touches stay plush & smooth!
     let pressure = 0.5
     if (toolState.penPressure && e.pointerType === 'pen' && e.pressure > 0) {
+      const shaped = 0.44 + 0.56 * Math.pow(Math.min(1, e.pressure), 0.72)
       const tiltMag = Math.min(1, Math.hypot(e.tiltX || 0, e.tiltY || 0) / 65)
       if (toolState.penStyle === 'pencil' || toolState.penStyle === 'calligraphy') {
-        // Tilting a Surface/Wacom pen naturally broadens pencil shading & calligraphy stroke
-        pressure = Math.min(1, e.pressure * (1 + tiltMag * 0.45))
+        pressure = Math.min(1, shaped * (1 + tiltMag * 0.35))
       } else {
-        pressure = e.pressure
+        pressure = shaped
       }
     }
     let pt: InkPoint = [x, y, pressure]
@@ -539,12 +544,20 @@ export function InkLayer({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const toolState = useToolStore.getState()
+    const rect = cachedRectRef.current ?? e.currentTarget.getBoundingClientRect()
+    const localX = e.clientX - rect.left
+    const localY = e.clientY - rect.top
+
     if (toolState.activeTool === 'eraser' && eraserCursorRef.current) {
-      const rect = cachedRectRef.current ?? e.currentTarget.getBoundingClientRect()
-      const ex = e.clientX - rect.left
-      const ey = e.clientY - rect.top
       eraserCursorRef.current.style.opacity = '1'
-      eraserCursorRef.current.style.transform = `translate3d(${ex}px, ${ey}px, 0) translate(-50%, -50%)`
+      eraserCursorRef.current.style.transform = `translate3d(${localX}px, ${localY}px, 0) translate(-50%, -50%)`
+    } else if (
+      (toolState.activeTool === 'pen' || toolState.activeTool === 'highlighter') &&
+      penNibCursorRef.current
+    ) {
+      // Always-visible precision nib dot so Windows Ink / Huion never hides where you are writing!
+      penNibCursorRef.current.style.opacity = '1'
+      penNibCursorRef.current.style.transform = `translate3d(${localX}px, ${localY}px, 0) translate(-50%, -50%)`
     }
 
     if (activePointerIdRef.current !== e.pointerId) return
@@ -621,9 +634,10 @@ export function InkLayer({
 
     const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
     const isPen = e.pointerType === 'pen'
-    // Real-time EMA low-pass stabilization removes mouse pixel-staircase jitter cleanly!
-    const smoothAlpha = isPen ? 0.65 : 0.44
-    const minDist = isPen ? 1.0 : 2.1
+    // Huion / Wacom styluses: ultra-low-lag tracking (alpha 0.86, minDist 0.7pt) + smooth pressure low-pass!
+    // Mouse: gentle stabilization (alpha 0.56, minDist 1.8pt) paired with 2-pass Gaussian B-Spline!
+    const smoothAlpha = isPen ? 0.86 : 0.56
+    const minDist = isPen ? 0.7 : 1.8
 
     for (const ce of coalesced) {
       const raw = getCanonicalPoint(ce, true)
@@ -637,13 +651,27 @@ export function InkLayer({
       if (dist >= minDist) {
         const sx = prev[0] + (raw[0] - prev[0]) * smoothAlpha
         const sy = prev[1] + (raw[1] - prev[1]) * smoothAlpha
-        const sp = prev[2] + (raw[2] - prev[2]) * 0.5
+        const sp = prev[2] * 0.72 + raw[2] * 0.28
         stroke.points.push([sx, sy, sp])
         scheduleHoldToShape(sx, sy)
       }
     }
 
-    scheduleLiveStrokeDraw()
+    // Immediate zero-latency draw for stylus / uniform pens so Huion tablets feel 0ms instant!
+    if (isPen) {
+      const live = liveCanvasRef.current
+      const ctx = live?.getContext('2d', { alpha: true })
+      if (live && ctx) {
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.clearRect(0, 0, live.width, live.height)
+        ctx.scale(renderZoom * dpr, renderZoom * dpr)
+        drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
+        ctx.restore()
+      }
+    } else {
+      scheduleLiveStrokeDraw()
+    }
   }
 
   const finishInteraction = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -955,11 +983,41 @@ export function InkLayer({
         onPointerCancel={finishInteraction}
         onPointerLeave={() => {
           if (eraserCursorRef.current) eraserCursorRef.current.style.opacity = '0'
+          if (penNibCursorRef.current) penNibCursorRef.current.style.opacity = '0'
         }}
         className={`absolute inset-0 h-full w-full ${
           activeTool === 'eraser' ? 'cursor-none' : 'cursor-default'
         }`}
       />
+
+      {/* Always-Visible Precision Pen/Highlighter Nib Cursor (never disappears on Windows Ink / Huion!) */}
+      {(activeTool === 'pen' || activeTool === 'highlighter') && (
+        <div
+          ref={penNibCursorRef}
+          className="pointer-events-none absolute left-0 top-0 rounded-full opacity-0"
+          style={{
+            width: Math.max(
+              7,
+              Math.min(
+                28,
+                (activeTool === 'highlighter' ? highlighterSize : penSize) * zoom + 3
+              )
+            ),
+            height: Math.max(
+              7,
+              Math.min(
+                28,
+                (activeTool === 'highlighter' ? highlighterSize : penSize) * zoom + 3
+              )
+            ),
+            border: '1.5px solid #18181b',
+            boxShadow: '0 0 0 1.25px rgba(255, 255, 255, 0.95)',
+            backgroundColor:
+              activeTool === 'highlighter' ? 'rgba(250, 204, 21, 0.35)' : activeColor,
+            willChange: 'transform'
+          }}
+        />
+      )}
 
       {/* Crisp Dual-Ring Eraser Circle Cursor (zero React re-renders via direct DOM transform!) */}
       {activeTool === 'eraser' && (

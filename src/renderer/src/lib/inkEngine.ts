@@ -25,9 +25,9 @@ export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
     id: 'ballpoint',
     label: 'Ballpoint',
     description: 'Smooth everyday ink, locked to cursor',
-    thinning: 0,
-    smoothing: 0.45,
-    streamline: 0.14,
+    thinning: 0.12,
+    smoothing: 0.62,
+    streamline: 0.32,
     defaultDash: 'solid',
     uniformQuadratic: true
   },
@@ -35,27 +35,27 @@ export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
     id: 'fountain',
     label: 'Fountain',
     description: 'Responsive expressive nib with flow',
-    thinning: 0.42,
-    smoothing: 0.5,
-    streamline: 0.2,
+    thinning: 0.36,
+    smoothing: 0.64,
+    streamline: 0.34,
     defaultDash: 'solid'
   },
   brush: {
     id: 'brush',
     label: 'Brush',
     description: 'Bold dynamic width contrast',
-    thinning: 0.62,
-    smoothing: 0.56,
-    streamline: 0.24,
+    thinning: 0.56,
+    smoothing: 0.68,
+    streamline: 0.38,
     defaultDash: 'solid'
   },
   pencil: {
     id: 'pencil',
     label: 'Pencil',
     description: 'Crisp matte graphite note feel',
-    thinning: 0.16,
-    smoothing: 0.35,
-    streamline: 0.12,
+    thinning: 0.14,
+    smoothing: 0.5,
+    streamline: 0.24,
     defaultDash: 'solid',
     uniformQuadratic: true
   },
@@ -64,8 +64,8 @@ export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
     label: 'Technical',
     description: 'Precision drafting line, zero taper',
     thinning: 0,
-    smoothing: 0.3,
-    streamline: 0.08,
+    smoothing: 0.45,
+    streamline: 0.2,
     defaultDash: 'solid',
     uniformQuadratic: true
   },
@@ -73,9 +73,9 @@ export const PEN_PROFILES: Record<PenStyleId, PenProfilePreset> = {
     id: 'calligraphy',
     label: 'Calligraphy',
     description: 'Classic chisel reverse contrast',
-    thinning: -0.34,
-    smoothing: 0.48,
-    streamline: 0.18,
+    thinning: -0.32,
+    smoothing: 0.62,
+    streamline: 0.32,
     defaultDash: 'solid'
   }
 }
@@ -84,40 +84,61 @@ const pathCache = new Map<string, Path2D>()
 const MAX_PATH_CACHE = 5000
 
 /**
- * Builds a butter-smooth C1 Catmull-Rom -> Cubic Bezier Canvas Path2D.
- * Eliminates mouse pixel-staircase roughness while passing smoothly through points
- * and ending at the exact start/end coordinates (zero shortening, zero flicker).
+ * 2-pass weighted Gaussian point smoothing (0.25 / 0.5 / 0.25 kernel) keeping
+ * start & end points pinned exactly where the user started and stopped.
+ * Eliminates all micro-elbows and staircase jitter with ZERO trailing lag.
  */
-function buildQuadraticCenterlinePath(points: InkPoint[]): Path2D {
+function smoothPointsGaussian(points: InkPoint[], passes = 2): InkPoint[] {
+  const len = points.length
+  if (len <= 2) return points
+  let src = points
+  for (let pass = 0; pass < passes; pass++) {
+    const out: InkPoint[] = new Array(len)
+    out[0] = src[0]
+    out[len - 1] = src[len - 1]
+    for (let i = 1; i < len - 1; i++) {
+      const a = src[i - 1]
+      const b = src[i]
+      const c = src[i + 1]
+      out[i] = [
+        a[0] * 0.25 + b[0] * 0.5 + c[0] * 0.25,
+        a[1] * 0.25 + b[1] * 0.5 + c[1] * 0.25,
+        a[2] * 0.25 + b[2] * 0.5 + c[2] * 0.25
+      ]
+    }
+    src = out
+  }
+  return src
+}
+
+/**
+ * True C2 Zero-Overshoot Midpoint Quadratic B-Spline Path2D (Noteastic / DirectInk feel).
+ * Every curve lies strictly inside the convex hull of smoothed points — NEVER kinks or overshoots!
+ */
+function buildSmoothBSplinePath(points: InkPoint[]): Path2D {
   const path = new Path2D()
   const len = points.length
   if (len === 0) return path
-  const [x0, y0] = points[0]
+  const pts = len >= 3 ? smoothPointsGaussian(points, 2) : points
+
+  const [x0, y0] = pts[0]
   path.moveTo(x0, y0)
   if (len === 1) {
     path.lineTo(x0 + 0.01, y0)
     return path
   }
   if (len === 2) {
-    path.lineTo(points[1][0], points[1][1])
+    path.lineTo(pts[1][0], pts[1][1])
     return path
   }
 
-  // Smooth Catmull-Rom spline converted to exact GPU cubic Bezier segments
-  const tension = 0.5
-  for (let i = 0; i < len - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)]
-    const p1 = points[i]
-    const p2 = points[i + 1]
-    const p3 = points[Math.min(len - 1, i + 2)]
-
-    const cp1x = p1[0] + ((p2[0] - p0[0]) / 6) * tension * 2
-    const cp1y = p1[1] + ((p2[1] - p0[1]) / 6) * tension * 2
-    const cp2x = p2[0] - ((p3[0] - p1[0]) / 6) * tension * 2
-    const cp2y = p2[1] - ((p3[1] - p1[1]) / 6) * tension * 2
-
-    path.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2[0], p2[1])
+  for (let i = 1; i < len - 1; i++) {
+    const [cx, cy] = pts[i]
+    const [nx, ny] = pts[i + 1]
+    path.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5)
   }
+  const [lx, ly] = pts[len - 1]
+  path.lineTo(lx, ly)
   return path
 }
 
@@ -140,13 +161,11 @@ function buildOutlinePath2D(outline: number[][]): Path2D {
 }
 
 function makeFreehandOptions(stroke: Stroke, hasRealPressure: boolean): StrokeOptions {
-  // IDENTICAL options for BOTH live and committed strokes:
-  // Zero taperStart/taperEnd and last: true guarantee strokes NEVER shrink or change shape on lift!
   return {
     size: stroke.size,
     thinning: stroke.tool === 'highlighter' ? 0 : stroke.thinning,
-    smoothing: stroke.smoothing,
-    streamline: Math.min(0.28, stroke.streamline),
+    smoothing: Math.max(0.55, stroke.smoothing),
+    streamline: Math.min(0.4, Math.max(0.24, stroke.streamline)),
     simulatePressure: !hasRealPressure,
     easing: (t) => t,
     start: { cap: true, taper: 0 },
@@ -155,7 +174,7 @@ function makeFreehandOptions(stroke: Stroke, hasRealPressure: boolean): StrokeOp
   }
 }
 
-function shouldUseDirectQuadratic(stroke: Stroke, hasRealPressure: boolean): boolean {
+function shouldUseDirectSpline(stroke: Stroke, hasRealPressure: boolean): boolean {
   if (stroke.dash !== 'solid') return true
   if (stroke.tool === 'highlighter') return true
   if (hasRealPressure && Math.abs(stroke.thinning) > 0.01) return false
@@ -170,9 +189,10 @@ export function buildStrokePath2D(stroke: Stroke, simulatePressure = true): Path
   if (cached) return cached
 
   const hasRealPressure = !simulatePressure
-  const path = shouldUseDirectQuadratic(stroke, hasRealPressure)
-    ? buildQuadraticCenterlinePath(stroke.points)
-    : buildOutlinePath2D(getStroke(stroke.points, makeFreehandOptions(stroke, hasRealPressure)))
+  const smoothedPts = stroke.points.length >= 3 ? smoothPointsGaussian(stroke.points, 2) : stroke.points
+  const path = shouldUseDirectSpline(stroke, hasRealPressure)
+    ? buildSmoothBSplinePath(stroke.points)
+    : buildOutlinePath2D(getStroke(smoothedPts, makeFreehandOptions(stroke, hasRealPressure)))
 
   if (pathCache.size >= MAX_PATH_CACHE) {
     pathCache.clear()
@@ -208,7 +228,7 @@ export function drawStrokeOnContext(
     ctx.globalAlpha = stroke.opacity
   } else if (stroke.tool === 'pencil') {
     ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = stroke.opacity * 0.84
+    ctx.globalAlpha = stroke.opacity * 0.86
   } else {
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = stroke.opacity
@@ -219,7 +239,7 @@ export function drawStrokeOnContext(
     const [x, y] = pts[0]
     ctx.fillStyle = stroke.color
     ctx.beginPath()
-    ctx.arc(x, y, Math.max(0.6, stroke.size * 0.5), 0, Math.PI * 2)
+    ctx.arc(x, y, Math.max(0.75, stroke.size * 0.5), 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
     return
@@ -227,8 +247,8 @@ export function drawStrokeOnContext(
 
   const hasRealPressure = pts.some((p) => p[2] > 0 && p[2] !== 0.5)
 
-  // Ultra-fast silky quadratic-midpoint centerline stroke (zero polygon lag, exact endpoint lock!)
-  if (shouldUseDirectQuadratic(stroke, hasRealPressure)) {
+  // Silky C2 Quadratic B-Spline centerline stroke (Noteastic DirectInk smoothness!)
+  if (shouldUseDirectSpline(stroke, hasRealPressure)) {
     ctx.strokeStyle = stroke.color
     ctx.lineWidth = stroke.size
     ctx.lineCap = 'round'
@@ -239,16 +259,17 @@ export function drawStrokeOnContext(
       ctx.setLineDash([0.1, stroke.size * 2.1])
     }
     const path = options?.isLive
-      ? buildQuadraticCenterlinePath(pts)
+      ? buildSmoothBSplinePath(pts)
       : buildStrokePath2D(stroke, !hasRealPressure)
     ctx.stroke(path)
     ctx.restore()
     return
   }
 
-  // Variable-width expressive ink via perfect-freehand (direct binary Path2D, zero taper shrink!)
+  // Variable-width expressive ink via Gaussian-smoothed perfect-freehand (zero taper shrink!)
+  const smoothedPts = pts.length >= 3 ? smoothPointsGaussian(pts, 2) : pts
   const path = options?.isLive
-    ? buildOutlinePath2D(getStroke(pts, makeFreehandOptions(stroke, hasRealPressure)))
+    ? buildOutlinePath2D(getStroke(smoothedPts, makeFreehandOptions(stroke, hasRealPressure)))
     : buildStrokePath2D(stroke, !hasRealPressure)
 
   ctx.fillStyle = stroke.color
