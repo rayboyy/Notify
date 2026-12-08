@@ -429,7 +429,7 @@ export function FloatingToolbar() {
               x: 42,
               y: 88 + (prev.audioPins.length % 5) * 34,
               audioFileName,
-              label: `Voice Note (${durationSec}s)`,
+              label: 'Voice Note',
               durationSec,
               createdAt: new Date().toISOString()
             }

@@ -9,6 +9,7 @@ files:
   - '!node_modules/.cache'
 win:
   icon: resources/icon.ico
+  verifyUpdateCodeSignature: false
   target:
     - target: nsis
       arch:
@@ -16,6 +17,10 @@ win:
     - target: portable
       arch:
         - x64
+publish:
+  provider: github
+  owner: rayboyy
+  repo: Notify
 fileAssociations:
   - ext: notifybook
     name: Notify Notebook

@@ -4,6 +4,7 @@ import type {
   CreateNotebookPayload,
   MoveItemRef,
   NotifyAPI,
+  UpdateState,
   VaultChangeEvent,
   WindowState
 } from '@shared/types'
@@ -117,6 +118,21 @@ const notifyAPI: NotifyAPI = {
   },
   ocr: {
     recognize: (pngBytes: Uint8Array) => ipcRenderer.invoke('ocr:recognize', pngBytes)
+  },
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:get-state'),
+    checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+    downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+    installUpdate: () => ipcRenderer.invoke('updater:install'),
+    onStateChange: (callback: (state: UpdateState) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, nextState: UpdateState): void => {
+        callback(nextState)
+      }
+      ipcRenderer.on('updater:state-changed', listener)
+      return () => {
+        ipcRenderer.removeListener('updater:state-changed', listener)
+      }
+    }
   }
 }
 

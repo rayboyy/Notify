@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { motion } from 'motion/react'
 import {
@@ -12,10 +12,12 @@ import {
   Keyboard,
   Palette,
   PenTool,
+  RefreshCw,
   X
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ACCENT_META, MATERIAL_META, THEME_META } from '@shared/settingsSchema'
+import type { UpdateState } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { useToolStore } from '@renderer/stores/toolStore'
@@ -38,6 +40,29 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
 
   const [tab, setTab] = useState<SettingsTab>('appearance')
   const [busy, setBusy] = useState(false)
+  const [updateState, setUpdateState] = useState<UpdateState>({
+    status: 'idle',
+    currentVersion: '1.1.0',
+    availableVersion: null,
+    progress: 0,
+    error: null
+  })
+
+  useEffect(() => {
+    if (!open) return
+    void window.notifyAPI.updater.getState().then(setUpdateState)
+    return window.notifyAPI.updater.onStateChange(setUpdateState)
+  }, [open])
+
+  const handleCheckUpdates = async () => {
+    const res = await window.notifyAPI.updater.checkForUpdates()
+    setUpdateState(res)
+    if (res.status === 'not-available') {
+      toast.success(`Notify v${res.currentVersion} is up to date`)
+    } else if (res.status === 'error') {
+      toast.error('Could not check for updates', { description: res.error ?? undefined })
+    }
+  }
 
   const handleSwitchVault = async () => {
     const picked = await window.notifyAPI.vault.pickFolder()
@@ -419,17 +444,91 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                   )}
 
                   {tab === 'about' && (
-                    <div className="space-y-3 text-[var(--text-secondary)]">
+                    <div className="space-y-4 text-[var(--text-secondary)]">
                       <div className="flex items-center gap-3">
                         <NotifyLogo size={36} />
-                        <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
-                          Notify for Windows · v1.0.0
-                        </h3>
+                        <div>
+                          <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                            Notify for Windows · v{updateState.currentVersion}
+                          </h3>
+                          <p className="text-[11.5px] text-[var(--text-muted)]">
+                            Local-first PDF &amp; digital ink studio
+                          </p>
+                        </div>
                       </div>
                       <p className="leading-relaxed">
                         100% local-first Windows PDF library, notebook organizer, and digital ink
                         studio. Zero database, zero cloud accounts, zero paywalls.
                       </p>
+
+                      {/* In-App Software Updates Card */}
+                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="font-semibold text-[var(--text-primary)]">
+                              Software Updates
+                            </p>
+                            <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+                              {updateState.status === 'checking' && 'Checking GitHub Releases for updates...'}
+                              {updateState.status === 'available' &&
+                                `Version v${updateState.availableVersion} is available to download.`}
+                              {updateState.status === 'downloading' &&
+                                `Downloading v${updateState.availableVersion ?? ''}... ${updateState.progress}%`}
+                              {updateState.status === 'downloaded' &&
+                                `Version v${updateState.availableVersion} is ready to install.`}
+                              {updateState.status === 'not-available' &&
+                                `You are on the latest version (v${updateState.currentVersion}).`}
+                              {updateState.status === 'error' &&
+                                (updateState.error || 'Could not reach update server.')}
+                              {updateState.status === 'idle' &&
+                                'Updates download and install directly inside Notify.'}
+                            </p>
+                          </div>
+
+                          {updateState.status === 'downloaded' ? (
+                            <button
+                              type="button"
+                              onClick={() => void window.notifyAPI.updater.installUpdate()}
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                            >
+                              Restart &amp; Update
+                            </button>
+                          ) : updateState.status === 'available' ? (
+                            <button
+                              type="button"
+                              onClick={() => void window.notifyAPI.updater.downloadUpdate()}
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Download
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={updateState.status === 'checking' || updateState.status === 'downloading'}
+                              onClick={() => void handleCheckUpdates()}
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  updateState.status === 'checking' ? 'animate-spin' : ''
+                                }`}
+                              />
+                              {updateState.status === 'checking' ? 'Checking...' : 'Check for Updates'}
+                            </button>
+                          )}
+                        </div>
+
+                        {updateState.status === 'downloading' && (
+                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-hover)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                              style={{ width: `${Math.max(4, updateState.progress)}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
                       <p className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                         Electron {window.notifyAPI.versions.electron} · Chromium{' '}
                         {window.notifyAPI.versions.chrome} · Node {window.notifyAPI.versions.node}

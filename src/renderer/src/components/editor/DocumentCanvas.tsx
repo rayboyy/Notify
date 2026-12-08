@@ -631,6 +631,7 @@ export function DocumentCanvas() {
     <div className="relative flex-1 overflow-hidden">
       <div
         ref={scrollRef}
+        data-doc-scroll="true"
         onScroll={handleScroll}
         onPointerDown={handlePanPointerDown}
         onPointerMove={handlePanPointerMove}

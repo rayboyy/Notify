@@ -8,6 +8,7 @@ import {
   stopVaultWatcher
 } from './ipc/registerHandlers'
 import { registerVaultProtocolHandler, registerVaultSchemePrivilege } from './protocol'
+import { initAutoUpdater } from './updater'
 
 registerVaultSchemePrivilege()
 
@@ -36,6 +37,7 @@ if (!gotSingleInstanceLock) {
     }
 
     createMainWindow(settings)
+    initAutoUpdater()
 
     app.on('activate', async () => {
       if (BrowserWindow.getAllWindows().length === 0) {

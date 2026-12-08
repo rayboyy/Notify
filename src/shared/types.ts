@@ -205,4 +205,28 @@ export interface NotifyAPI {
       pngBytes: Uint8Array
     ) => Promise<{ ok: boolean; text?: string; error?: string }>
   }
+  updater: {
+    getState: () => Promise<UpdateState>
+    checkForUpdates: () => Promise<UpdateState>
+    downloadUpdate: () => Promise<UpdateState>
+    installUpdate: () => Promise<void>
+    onStateChange: (callback: (state: UpdateState) => void) => () => void
+  }
+}
+
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface UpdateState {
+  status: UpdateStatus
+  currentVersion: string
+  availableVersion: string | null
+  progress: number
+  error: string | null
 }

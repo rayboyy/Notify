@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
-import { Toaster } from 'sonner'
+import { toast, Toaster } from 'sonner'
 import { THEME_META } from '@shared/settingsSchema'
 import { useSettingsStore } from './stores/settingsStore'
 import { useEditorStore } from './stores/editorStore'
@@ -20,6 +20,52 @@ export default function App() {
   useEffect(() => {
     void load()
   }, [load])
+
+  // In-app update notifications (download & restart directly without reinstalling)
+  const notifiedVersionRef = useRef<string | null>(null)
+  const downloadedVersionRef = useRef<string | null>(null)
+  useEffect(() => {
+    const handleUpdate = (u: import('@shared/types').UpdateState) => {
+      if (u.status === 'available' && u.availableVersion && notifiedVersionRef.current !== u.availableVersion) {
+        notifiedVersionRef.current = u.availableVersion
+        toast.info(`Update v${u.availableVersion} available`, {
+          id: 'notify-app-update',
+          duration: 15000,
+          description: 'Download and install directly inside Notify.',
+          action: {
+            label: 'Download',
+            onClick: () => {
+              void window.notifyAPI.updater.downloadUpdate()
+            }
+          }
+        })
+      } else if (u.status === 'downloading') {
+        toast.loading(`Downloading update... ${u.progress}%`, {
+          id: 'notify-app-update'
+        })
+      } else if (
+        u.status === 'downloaded' &&
+        u.availableVersion &&
+        downloadedVersionRef.current !== u.availableVersion
+      ) {
+        downloadedVersionRef.current = u.availableVersion
+        toast.success(`Update v${u.availableVersion} ready`, {
+          id: 'notify-app-update',
+          duration: Infinity,
+          description: 'Restart Notify to apply the update.',
+          action: {
+            label: 'Restart & Update',
+            onClick: () => {
+              void window.notifyAPI.updater.installUpdate()
+            }
+          }
+        })
+      }
+    }
+
+    void window.notifyAPI.updater.getState().then(handleUpdate)
+    return window.notifyAPI.updater.onStateChange(handleUpdate)
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
