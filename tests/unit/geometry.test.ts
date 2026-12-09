@@ -71,6 +71,30 @@ describe('Phase 5 Vector Geometry, Partial Split-Eraser & Hold-to-Shape', () => 
     expect(snapped?.points.length).toBeGreaterThan(20)
   })
 
+  it('recognizes a rough hand-drawn rectangle and triangle with sharp closed corners', () => {
+    const roughRect: InkPoint[] = [
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [100 + i * 10, 100 + (i % 2), 0.5]),
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [200 + (i % 2), 100 + i * 10, 0.5]),
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [200 - i * 10, 200 - (i % 2), 0.5]),
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [100 - (i % 2), 200 - i * 10, 0.5])
+    ]
+    const rectSnapped = recognizeHeldShape(roughRect)
+    expect(rectSnapped?.kind).toBe('rect')
+    // Start and end points match cleanly with zero closing gap
+    expect(rectSnapped?.points[0][0]).toBe(rectSnapped?.points[rectSnapped.points.length - 1][0])
+    expect(rectSnapped?.points[0][1]).toBe(rectSnapped?.points[rectSnapped.points.length - 1][1])
+
+    const roughTri: InkPoint[] = [
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [150 + i * 6, 80 + i * 11, 0.5]),
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [210 - i * 12, 190, 0.5]),
+      ...Array.from({ length: 10 }, (_, i): InkPoint => [90 + i * 6, 190 - i * 11, 0.5])
+    ]
+    const triSnapped = recognizeHeldShape(roughTri)
+    expect(triSnapped?.kind).toBe('triangle')
+    expect(triSnapped?.points[0][0]).toBe(triSnapped?.points[triSnapped.points.length - 1][0])
+    expect(triSnapped?.points[0][1]).toBe(triSnapped?.points[triSnapped.points.length - 1][1])
+  })
+
   it('magnetically snaps pen points onto Ruler edges and Protractor circular rim', () => {
     const ruler = { visible: true, x: 300, y: 200, angleDeg: 0, length: 400, thickness: 50 }
     // Top edge of horizontal ruler is y = 175

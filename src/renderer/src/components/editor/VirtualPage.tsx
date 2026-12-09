@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { DropdownMenu } from 'radix-ui'
 import { Bookmark, Camera, ChevronDown, Copy, FilePlus2, Flag, RotateCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -6,7 +6,11 @@ import type { PageRef, RevisionFlag } from '@shared/schemas'
 import { NOTIFY_INTERNAL_DIR } from '@shared/constants'
 import { pdfCache } from '@renderer/lib/pdfCache'
 import { renderPaperTemplate } from '@renderer/lib/templates'
+import { drawStrokeOnContext } from '@renderer/lib/inkEngine'
+import { drawShapeOnContext } from '@renderer/lib/shapeEngine'
+import { getDesiredDpr, usePageTileRect } from '@renderer/lib/viewportCanvas'
 import { useEditorStore, type PdfEyeCareFilter } from '@renderer/stores/editorStore'
+import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { InkLayer } from './InkLayer'
 import { ObjectsLayer } from '@renderer/components/objects/ObjectsLayer'
 import { RulerOverlay } from '@renderer/components/tools/RulerOverlay'
@@ -62,7 +66,7 @@ export function getEffectivePageDimensions(page: PageRef): { width: number; heig
   return { width: rawW, height: rawH }
 }
 
-export function VirtualPage({
+export const VirtualPage = memo(function VirtualPage({
   page,
   pageIndex,
   pdfRelPath,
@@ -77,10 +81,26 @@ export function VirtualPage({
   onDelete
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const detailCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const loadedImageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null)
   const pageContainerRef = useRef<HTMLDivElement | null>(null)
   const [renderZoom, setRenderZoom] = useState(zoom)
   const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
+  const isHighlighted = useEditorStore((s) => s.highlightedPageId === page.id)
   const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
+  const [pulseHighlight, setPulseHighlight] = useState(false)
+
+  useEffect(() => {
+    if (!isHighlighted) return
+    setPulseHighlight(true)
+    const t = window.setTimeout(() => {
+      setPulseHighlight(false)
+      if (useEditorStore.getState().highlightedPageId === page.id) {
+        useEditorStore.setState({ highlightedPageId: null })
+      }
+    }, 950)
+    return () => window.clearTimeout(t)
+  }, [isHighlighted, page.id])
 
   // Keep existing crisp bitmap scaled smoothly via CSS during rapid zoom;
   // re-rasterize the visible page first (30ms) and stagger off-screen neighbor pages (140ms) for zero lag!
@@ -90,20 +110,34 @@ export function VirtualPage({
     return () => window.clearTimeout(t)
   }, [zoom, isCurrentPage])
 
+  const isDarkPaper =
+    page.kind === 'pdf'
+      ? pdfFilter === 'smart-dark'
+      : (page.paperColor || '#1b1b22').toLowerCase() !== '#ffffff' &&
+        (page.paperColor || '#1b1b22').toLowerCase() !== '#faf5ea' &&
+        (page.paperColor || '#1b1b22').toLowerCase() !== '#efe5d4'
+
   const handleCopyPageAsImage = async () => {
     try {
       const base = canvasRef.current
-      const container = pageContainerRef.current
-      if (!base || !container) return
-      const committed = container.querySelector<HTMLCanvasElement>('canvas[data-layer="committed-ink"]')
+      if (!base) return
       const out = document.createElement('canvas')
       out.width = base.width
       out.height = base.height
       const ctx = out.getContext('2d')
       if (!ctx) return
       ctx.drawImage(base, 0, 0)
-      if (committed && committed.width > 0 && committed.height > 0) {
-        ctx.drawImage(committed, 0, 0, out.width, out.height)
+      const ann = useAnnotationStore.getState().pages[page.id]
+      if (ann && (ann.strokes.length > 0 || ann.shapes.length > 0)) {
+        ctx.save()
+        ctx.scale(out.width / eff.width, out.height / eff.height)
+        for (const stroke of ann.strokes) {
+          drawStrokeOnContext(ctx, stroke, { isLive: false, isDarkPaper })
+        }
+        for (const shape of ann.shapes) {
+          drawShapeOnContext(ctx, shape)
+        }
+        ctx.restore()
       }
       const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/png'))
       if (!blob) throw new Error('PNG encode failed')
@@ -122,32 +156,62 @@ export function VirtualPage({
       ? eff.width / (page.rotation === 90 || page.rotation === 270 ? page.height : page.width)
       : 1
 
-  useEffect(() => {
+  // Viewport-clipped HiDPI detail tile — only activates at deep zoom (>3200px full-page edge)
+  const pageTile = usePageTileRect(pageContainerRef, displayW, displayH, {
+    fullPageMaxEdge: 3200,
+    tileMaxEdge: 4096,
+    overscanPx: 220,
+    hysteresisPx: 48
+  })
+
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
 
     if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
-      const taskKey = `slot_${page.id}`
-      let cancelled = false
-      void pdfCache
-        .renderPageToCanvas(
+      const targetScale = renderZoom * boostFactor
+      // Synchronous cache-hit blit: paints cached PDF pages BEFORE frame 1 (zero white flash on tab switch!)
+      if (
+        pdfCache.drawCachedPageSync(
           pdfRelPath,
           page.pdfPageIndex,
-          renderZoom * boostFactor,
+          targetScale,
           page.rotation,
-          canvas,
-          taskKey
+          canvas
         )
-        .then(() => {
-          if (!cancelled && canvas) {
-            canvas.style.width = '100%'
-            canvas.style.height = '100%'
-          }
-        })
-        .catch(() => {})
+      ) {
+        canvas.style.width = '100%'
+        canvas.style.height = '100%'
+        return undefined
+      }
+
+      const taskKey = `slot_${page.id}`
+      let cancelled = false
+      // Tiny 45ms defer on uncached PDF renders so rapid flinging across 50+ pages never chokes CPU/GPU!
+      const deferMs = isCurrentPage ? 16 : 48
+      const timerId = window.setTimeout(() => {
+        if (cancelled) return
+        void pdfCache
+          .renderPageToCanvas(
+            pdfRelPath,
+            page.pdfPageIndex!,
+            targetScale,
+            page.rotation,
+            canvas,
+            taskKey
+          )
+          .then(() => {
+            if (!cancelled && canvas) {
+              canvas.style.width = '100%'
+              canvas.style.height = '100%'
+            }
+          })
+          .catch(() => {})
+      }, deferMs)
 
       return () => {
         cancelled = true
+        window.clearTimeout(timerId)
         pdfCache.cancelTask(taskKey)
       }
     }
@@ -161,16 +225,21 @@ export function VirtualPage({
       const img = new Image()
       img.onload = () => {
         if (cancelled) return
-        const dpr = Math.min(window.devicePixelRatio || 1, 2)
+        loadedImageRef.current = { url: assetUrl, img }
+        const desiredDpr = getDesiredDpr(1.75, 3)
         const targetW = Math.max(1, Math.round(eff.width * renderZoom))
         const targetH = Math.max(1, Math.round(eff.height * renderZoom))
-        canvas.width = Math.round(targetW * dpr)
-        canvas.height = Math.round(targetH * dpr)
+        const maxEdge = Math.max(targetW * desiredDpr, targetH * desiredDpr)
+        const dpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
+        canvas.width = Math.max(1, Math.round(targetW * dpr))
+        canvas.height = Math.max(1, Math.round(targetH * dpr))
         canvas.style.width = '100%'
         canvas.style.height = '100%'
         const ctx = canvas.getContext('2d')
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
           ctx.fillStyle = '#ffffff'
           ctx.fillRect(0, 0, targetW, targetH)
           ctx.save()
@@ -225,6 +294,120 @@ export function VirtualPage({
     renderZoom
   ])
 
+  // Deep-zoom HiDPI viewport-clipped detail overlay: keeps PDF text, vector templates,
+  // and images 100% razor-sharp at 200%–500%+ zoom while the base canvas prevents scroll flashes!
+  useEffect(() => {
+    if (!pageTile.isClipped) return
+    const detailCanvas = detailCanvasRef.current
+    if (!detailCanvas) return
+
+    if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
+      const taskKey = `tile_${page.id}`
+      void pdfCache
+        .renderPageTileToCanvas(
+          pdfRelPath,
+          page.pdfPageIndex,
+          zoom * boostFactor,
+          page.rotation,
+          displayW,
+          displayH,
+          pageTile,
+          detailCanvas,
+          taskKey
+        )
+        .catch(() => {})
+      return () => {
+        pdfCache.cancelTask(taskKey)
+      }
+    }
+
+    if (page.kind === 'image' && page.imageAsset && activeEntry) {
+      let cancelled = false
+      const prefix = activeEntry.relDir ? `${activeEntry.relDir}/` : ''
+      const assetUrl = pdfCache.buildVaultUrl(
+        `${prefix}${NOTIFY_INTERNAL_DIR}/items/${activeEntry.id}/assets/${page.imageAsset}`
+      )
+      const drawTile = (img: HTMLImageElement) => {
+        if (cancelled) return
+        detailCanvas.width = Math.max(1, pageTile.backingWidth)
+        detailCanvas.height = Math.max(1, pageTile.backingHeight)
+        const ctx = detailCanvas.getContext('2d')
+        if (!ctx) return
+        ctx.setTransform(
+          pageTile.dpr,
+          0,
+          0,
+          pageTile.dpr,
+          -pageTile.x * pageTile.dpr,
+          -pageTile.y * pageTile.dpr
+        )
+        ctx.imageSmoothingEnabled = true
+        ctx.imageSmoothingQuality = 'high'
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(pageTile.x, pageTile.y, pageTile.width, pageTile.height)
+        ctx.save()
+        if (page.rotation !== 0) {
+          ctx.translate(displayW / 2, displayH / 2)
+          ctx.rotate((page.rotation * Math.PI) / 180)
+          const rotated = page.rotation === 90 || page.rotation === 270
+          const drawW = rotated ? displayH : displayW
+          const drawH = rotated ? displayW : displayH
+          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH)
+        } else {
+          ctx.drawImage(img, 0, 0, displayW, displayH)
+        }
+        ctx.restore()
+      }
+
+      if (loadedImageRef.current?.url === assetUrl && loadedImageRef.current.img.complete) {
+        drawTile(loadedImageRef.current.img)
+        return undefined
+      }
+      const img = new Image()
+      img.onload = () => {
+        loadedImageRef.current = { url: assetUrl, img }
+        drawTile(img)
+      }
+      img.src = assetUrl
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // Vector Paper Template HiDPI detail tile
+    renderPaperTemplate(
+      detailCanvas,
+      eff.width,
+      eff.height,
+      zoom,
+      page.template ?? 'ruled-college',
+      page.paperColor || '#1b1b22',
+      page.lineColor,
+      page.lineSpacing,
+      pageTile
+    )
+    return undefined
+  }, [
+    activeEntry,
+    boostFactor,
+    displayH,
+    displayW,
+    eff.height,
+    eff.width,
+    page.id,
+    page.imageAsset,
+    page.kind,
+    page.lineColor,
+    page.lineSpacing,
+    page.paperColor,
+    page.pdfPageIndex,
+    page.rotation,
+    page.template,
+    pageTile,
+    pdfRelPath,
+    zoom
+  ])
+
   return (
     <div className="group relative flex items-start">
       {/* Page Surface Container — exact lockstep scaling with zero jitter */}
@@ -232,10 +415,13 @@ export function VirtualPage({
         ref={pageContainerRef}
         data-page-id={page.id}
         data-page-index={pageIndex}
-        className="relative overflow-hidden ring-1 ring-[var(--border-subtle)]"
+        className={`relative overflow-hidden transition-[box-shadow] duration-500 ${
+          pulseHighlight ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-[var(--border-subtle)]'
+        }`}
         style={{
           width: displayW,
           height: displayH,
+          contain: 'layout style paint',
           borderRadius: `${Math.round(6 * zoom * 10) / 10}px`,
           boxShadow: `0 ${Math.round(4 * zoom * 10) / 10}px ${Math.round(14 * zoom * 10) / 10}px -${Math.round(3 * zoom * 10) / 10}px rgba(0, 0, 0, 0.22)`,
           backgroundColor: page.kind === 'pdf' || page.kind === 'image' ? '#ffffff' : page.paperColor || '#1b1b22'
@@ -248,6 +434,22 @@ export function VirtualPage({
             filter: page.kind === 'pdf' || page.kind === 'image' ? FILTER_CSS[pdfFilter] : 'none'
           }}
         />
+
+        {/* Deep-Zoom HiDPI Detail Canvas (only mounted when zoomed past full-page HiDPI budget) */}
+        {pageTile.isClipped && (
+          <canvas
+            ref={detailCanvasRef}
+            data-layer="page-hires-tile"
+            className="pointer-events-none absolute block"
+            style={{
+              left: pageTile.x,
+              top: pageTile.y,
+              width: pageTile.width,
+              height: pageTile.height,
+              filter: page.kind === 'pdf' || page.kind === 'image' ? FILTER_CSS[pdfFilter] : 'none'
+            }}
+          />
+        )}
 
         {/* Layer 1b: Placed Images (sit BELOW InkLayer when writing so ink flows cleanly ABOVE images; elevate in Select/Lasso mode) */}
         {activeEntry && (
@@ -267,13 +469,7 @@ export function VirtualPage({
           widthPt={eff.width}
           heightPt={eff.height}
           zoom={zoom}
-          isDarkPaper={
-            page.kind === 'pdf'
-              ? pdfFilter === 'smart-dark'
-              : (page.paperColor || '#1b1b22').toLowerCase() !== '#ffffff' &&
-                (page.paperColor || '#1b1b22').toLowerCase() !== '#faf5ea' &&
-                (page.paperColor || '#1b1b22').toLowerCase() !== '#efe5d4'
-          }
+          isDarkPaper={isDarkPaper}
         />
 
         {/* Layer 4: Foreground Interactive Objects (Text, Math, Sticky Notes, Voice Notes) */}
@@ -430,4 +626,4 @@ export function VirtualPage({
       </div>
     </div>
   )
-}
+})

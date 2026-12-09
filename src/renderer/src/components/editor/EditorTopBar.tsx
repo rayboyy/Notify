@@ -26,7 +26,15 @@ import {
   type ReadingLayoutMode
 } from '@renderer/stores/editorStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
-import { TRANSITION_POPOVER } from '@renderer/lib/motion'
+import { EASE_OUT_EXPO, TRANSITION_POPOVER } from '@renderer/lib/motion'
+
+const TOPBAR_FADE = { duration: 0.18, ease: EASE_OUT_EXPO } as const
+
+/** Isolated zoom readout so live smooth-zoom updates never re-render EditorTopBar */
+function ZoomPercentReadout() {
+  const visualZoom = useEditorStore((s) => s.visualZoom)
+  return <>{Math.round(visualZoom * 100)}%</>
+}
 
 const EYE_CARE_OPTIONS: Array<{ id: PdfEyeCareFilter; label: string; desc: string }> = [
   { id: 'original', label: 'Original', desc: 'True source PDF colors' },
@@ -50,28 +58,25 @@ export function EditorTopBar({
   onOpenExport: () => void
   onOpenAddPages: () => void
 }) {
-  const {
-    activeDoc,
-    currentPageIndex,
-    visualZoom,
-    zoomMode,
-    layoutMode,
-    pdfFilter,
-    zoomLock,
-    panningLock,
-    sideDrawerOpen,
-    minimalTopBar,
-    closeDocument,
-    zoomBy,
-    setZoomMode,
-    setLayoutMode,
-    setPdfFilter,
-    toggleZoomLock,
-    togglePanningLock,
-    toggleMinimalTopBar,
-    setSideDrawer,
-    toggleDocFavorite
-  } = useEditorStore()
+  const activeDoc = useEditorStore((s) => s.activeDoc)
+  const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
+  const zoomMode = useEditorStore((s) => s.zoomMode)
+  const layoutMode = useEditorStore((s) => s.layoutMode)
+  const pdfFilter = useEditorStore((s) => s.pdfFilter)
+  const zoomLock = useEditorStore((s) => s.zoomLock)
+  const panningLock = useEditorStore((s) => s.panningLock)
+  const sideDrawerOpen = useEditorStore((s) => s.sideDrawerOpen)
+  const minimalTopBar = useEditorStore((s) => s.minimalTopBar)
+  const closeDocument = useEditorStore((s) => s.closeDocument)
+  const zoomBy = useEditorStore((s) => s.zoomBy)
+  const setZoomMode = useEditorStore((s) => s.setZoomMode)
+  const setLayoutMode = useEditorStore((s) => s.setLayoutMode)
+  const setPdfFilter = useEditorStore((s) => s.setPdfFilter)
+  const toggleZoomLock = useEditorStore((s) => s.toggleZoomLock)
+  const togglePanningLock = useEditorStore((s) => s.togglePanningLock)
+  const toggleMinimalTopBar = useEditorStore((s) => s.toggleMinimalTopBar)
+  const setSideDrawer = useEditorStore((s) => s.setSideDrawer)
+  const toggleDocFavorite = useEditorStore((s) => s.toggleDocFavorite)
 
   const [filterOpen, setFilterOpen] = useState(false)
 
@@ -80,7 +85,7 @@ export function EditorTopBar({
 
   return (
     <div
-      className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 transition-[height] duration-150 ${
+      className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 transition-[height] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         minimalTopBar ? 'h-10' : 'h-12'
       }`}
     >
@@ -155,8 +160,16 @@ export function EditorTopBar({
       </div>
 
       {/* Center: Reading Layout + Zoom Controls + Locks (Hidden clutter in Minimal Focus mode) */}
-      {!minimalTopBar && (
-        <div className="flex items-center gap-1">
+      <AnimatePresence initial={false}>
+        {!minimalTopBar && (
+          <motion.div
+            key="topbar-center-controls"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={TOPBAR_FADE}
+            className="flex items-center gap-1"
+          >
           <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-0.5">
             {LAYOUT_OPTIONS.map(({ id, label, Icon }) => {
               const active = layoutMode === id
@@ -199,7 +212,7 @@ export function EditorTopBar({
             title="Toggle Fit Width / Fit Page"
             className="min-w-[54px] cursor-pointer rounded-lg px-2 py-1 text-center text-[12px] font-medium text-[var(--text-primary)] tabular-nums hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
-            {Math.round(visualZoom * 100)}%
+            <ZoomPercentReadout />
           </button>
 
           <button
@@ -240,13 +253,22 @@ export function EditorTopBar({
           >
             <Hand className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
-        </div>
-      )}
+        </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Right: Secondary Actions (Hidden in Focus mode) + Essential Zoom/Add Page + Hide/Show Toggle */}
       <div className="flex items-center gap-1.5">
+        <AnimatePresence initial={false} mode="popLayout">
         {minimalTopBar ? (
-          <div className="flex items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1 py-0.5">
+          <motion.div
+            key="topbar-minimal-zoom"
+            initial={{ opacity: 0, x: 6 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 6 }}
+            transition={TOPBAR_FADE}
+            className="flex items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1 py-0.5"
+          >
             <button
               type="button"
               disabled={zoomLock}
@@ -263,7 +285,7 @@ export function EditorTopBar({
               title="Toggle Fit Width / Fit Page"
               className="min-w-[44px] cursor-pointer rounded px-1 text-center text-[11.5px] font-medium text-[var(--text-primary)] tabular-nums hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              {Math.round(visualZoom * 100)}%
+              <ZoomPercentReadout />
             </button>
             <button
               type="button"
@@ -274,9 +296,16 @@ export function EditorTopBar({
             >
               <Plus className="h-3 w-3" />
             </button>
-          </div>
+          </motion.div>
         ) : (
-          <>
+          <motion.div
+            key="topbar-full-actions"
+            initial={{ opacity: 0, x: 6 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 6 }}
+            transition={TOPBAR_FADE}
+            className="flex items-center gap-1.5"
+          >
             <button
               type="button"
               onClick={onToggleSearch}
@@ -355,8 +384,9 @@ export function EditorTopBar({
                 </AnimatePresence>
               </Popover.Root>
             )}
-          </>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* Open Minimalist Add Pages Dialog (with spring-morphing Format & Orientation preview!) */}
         <button

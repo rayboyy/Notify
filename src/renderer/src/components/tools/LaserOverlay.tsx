@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useToolStore } from '@renderer/stores/toolStore'
+import { usePageTileRect } from '@renderer/lib/viewportCanvas'
 
 interface LaserPoint {
   x: number
@@ -100,6 +101,7 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const activeTool = useToolStore((s) => s.activeTool)
   const laserColor = useToolStore((s) => s.laserColor)
 
+  const overlayRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const trailsRef = useRef<LaserTrail[]>([])
   const activeTrailRef = useRef<LaserTrail | null>(null)
@@ -111,6 +113,15 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   const ensureLoopRef = useRef<() => void>(() => {})
 
   const isActive = activeTool === 'laser'
+
+  // Viewport-clipped HiDPI tile: keeps laser beam & presenter tip razor-sharp even at 500% zoom!
+  const tile = usePageTileRect(overlayRef, width, height, {
+    fullPageMaxEdge: 2048,
+    tileMaxEdge: 4096,
+    overscanPx: 180,
+    hysteresisPx: 48,
+    enabled: isActive
+  })
 
   useEffect(() => {
     if (!isActive) {
@@ -124,11 +135,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
 
     const canvas = canvasRef.current
     if (!canvas) return
-    const desiredDpr = Math.min(window.devicePixelRatio || 1, 2)
-    const maxEdge = Math.max(width * desiredDpr, height * desiredDpr)
-    const dpr = maxEdge > 2048 ? desiredDpr * (2048 / maxEdge) : desiredDpr
-    canvas.width = Math.max(1, Math.round(width * dpr))
-    canvas.height = Math.max(1, Math.round(height * dpr))
+    canvas.width = tile.backingWidth
+    canvas.height = tile.backingHeight
     const [r, g, b] = hexToRgb(laserColor)
 
     const renderFrame = () => {
@@ -154,8 +162,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       }
       trailsRef.current = alive
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.clearRect(0, 0, width, height)
+      ctx.setTransform(tile.dpr, 0, 0, tile.dpr, -tile.x * tile.dpr, -tile.y * tile.dpr)
+      ctx.clearRect(tile.x, tile.y, tile.width, tile.height)
 
       // 1. Render unified glowing neon-tube beam using zero-cost layered strokes (NO shadowBlur GPU stall!)
       ctx.lineCap = 'round'
@@ -255,11 +263,11 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
         rafRef.current = null
       }
     }
-  }, [height, isActive, laserColor, width])
+  }, [isActive, laserColor, tile])
 
   if (!isActive) return null
 
-  const pushSamples = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const pushSamples = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     const coalesced = e.nativeEvent.getCoalescedEvents?.()
     const samples = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent]
@@ -311,8 +319,8 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
   }
 
   return (
-    <canvas
-      ref={canvasRef}
+    <div
+      ref={overlayRef}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         if (e.button !== 0) return
@@ -356,6 +364,18 @@ export function LaserOverlay({ width, height }: LaserOverlayProps) {
       }}
       className="absolute inset-0 z-30 h-full w-full cursor-none"
       style={{ touchAction: 'none' }}
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        data-layer="laser-overlay"
+        className="pointer-events-none absolute"
+        style={{
+          left: tile.x,
+          top: tile.y,
+          width: tile.width,
+          height: tile.height
+        }}
+      />
+    </div>
   )
 }

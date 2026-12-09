@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEditorStore } from '@renderer/stores/editorStore'
+import { useTabsStore } from '@renderer/stores/tabsStore'
+import { EASE_OUT_EXPO } from '@renderer/lib/motion'
 import { EditorTopBar } from './EditorTopBar'
 import { TabBar } from './TabBar'
 import { SideDrawer } from './SideDrawer'
@@ -12,7 +14,10 @@ import { ImportPagesModal } from './ImportPagesModal'
 import { AddPagesModal } from './AddPagesModal'
 
 export function EditorWorkspace() {
-  const { sideDrawerOpen, minimalTopBar, toggleMinimalTopBar } = useEditorStore()
+  const sideDrawerOpen = useEditorStore((s) => s.sideDrawerOpen)
+  const minimalTopBar = useEditorStore((s) => s.minimalTopBar)
+  const toggleMinimalTopBar = useEditorStore((s) => s.toggleMinimalTopBar)
+  const hasMultipleTabs = useTabsStore((s) => s.openTabs.length > 1)
   const [searchOpen, setSearchOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [addPagesOpen, setAddPagesOpen] = useState(false)
@@ -43,7 +48,20 @@ export function EditorWorkspace() {
       transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
       className="absolute inset-0 flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)]"
     >
-      {!minimalTopBar && <TabBar />}
+      <AnimatePresence initial={false}>
+        {!minimalTopBar && hasMultipleTabs && (
+          <motion.div
+            key="editor-tabbar"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 36, opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+            className="shrink-0 overflow-hidden"
+          >
+            <TabBar />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <EditorTopBar
         onToggleSearch={() => setSearchOpen((v) => !v)}
         onOpenExport={() => setExportOpen(true)}

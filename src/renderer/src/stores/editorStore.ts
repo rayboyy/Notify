@@ -19,6 +19,45 @@ export interface ActiveDocument {
 
 let progressTimer: ReturnType<typeof setTimeout> | null = null
 
+interface CachedDocSession {
+  manifest: NotebookManifest
+  currentPageIndex: number
+  zoom: number
+  zoomMode: ZoomMode
+  outline: PdfOutlineItem[]
+  scrollTop: number | null
+  scrollLeft: number | null
+  lastUsed: number
+}
+
+const MAX_CACHED_SESSIONS = 12
+const docSessionCache = new Map<string, CachedDocSession>()
+
+function evictSessionCacheIfNeeded(): void {
+  if (docSessionCache.size <= MAX_CACHED_SESSIONS) return
+  const sorted = Array.from(docSessionCache.entries()).sort(
+    (a, b) => a[1].lastUsed - b[1].lastUsed
+  )
+  for (let i = 0; i < docSessionCache.size - MAX_CACHED_SESSIONS; i++) {
+    docSessionCache.delete(sorted[i][0])
+  }
+}
+
+export function saveDocScrollPosition(docId: string, scrollTop: number, scrollLeft: number): void {
+  const existing = docSessionCache.get(docId)
+  if (existing) {
+    existing.scrollTop = scrollTop
+    existing.scrollLeft = scrollLeft
+    existing.lastUsed = Date.now()
+  }
+}
+
+export function getDocScrollPosition(docId: string): { scrollTop: number; scrollLeft: number } | null {
+  const existing = docSessionCache.get(docId)
+  if (!existing || existing.scrollTop === null || existing.scrollLeft === null) return null
+  return { scrollTop: existing.scrollTop, scrollLeft: existing.scrollLeft }
+}
+
 function makePageId(): string {
   const rand = Math.random().toString(36).slice(2, 8)
   return `pg_${Date.now().toString(36)}_${rand}`
@@ -39,7 +78,8 @@ export interface SmoothZoomRequest {
 interface EditorState {
   activeDoc: ActiveDocument | null
   currentPageIndex: number
-  scrollToPageRequest: { index: number; nonce: number } | null
+  scrollToPageRequest: { index: number; nonce: number; behavior?: 'instant' | 'smooth' } | null
+  highlightedPageId: string | null
 
   zoom: number
   visualZoom: number
@@ -58,6 +98,7 @@ interface EditorState {
   minimalTopBar: boolean
 
   openDocument: (entry: LibraryNotebookEntry) => Promise<void>
+  prefetchDocument: (entry: LibraryNotebookEntry) => Promise<void>
   closeDocument: () => Promise<void>
 
   setCurrentPageIndex: (index: number) => void
@@ -101,6 +142,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeDoc: null,
   currentPageIndex: 0,
   scrollToPageRequest: null,
+  highlightedPageId: null,
 
   zoom: 1,
   visualZoom: 1,
@@ -126,7 +168,38 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openDocument: async (entry) => {
     try {
-      const freshManifest = await window.notifyAPI.fs.readManifest(entry.relDir, entry.id)
+      const prev = get()
+      if (prev.activeDoc?.entry.id === entry.id) return
+
+      // Snapshot outgoing document's live state so switching back is instant (0ms) with exact zoom & scroll
+      if (prev.activeDoc) {
+        const outId = prev.activeDoc.entry.id
+        const prevCached = docSessionCache.get(outId)
+        docSessionCache.set(outId, {
+          manifest: prev.activeDoc.manifest,
+          currentPageIndex: prev.currentPageIndex,
+          zoom: prev.zoom,
+          zoomMode: prev.zoomMode,
+          outline: prev.outline,
+          scrollTop: prevCached?.scrollTop ?? null,
+          scrollLeft: prevCached?.scrollLeft ?? null,
+          lastUsed: Date.now()
+        })
+        evictSessionCacheIfNeeded()
+        // Persist outgoing doc's reading progress asynchronously in background
+        void window.notifyAPI.fs
+          .updateManifest(prev.activeDoc.entry.relDir, outId, {
+            lastPageIndex: prev.currentPageIndex,
+            lastZoom: prev.zoom
+          })
+          .catch(() => {})
+      }
+
+      const cachedSession = docSessionCache.get(entry.id)
+      const freshManifest =
+        cachedSession?.manifest ??
+        (await window.notifyAPI.fs.readManifest(entry.relDir, entry.id))
+
       const pdfRelPath =
         freshManifest.kind === 'pdf' && freshManifest.sourcePdfName
           ? entry.relDir
@@ -134,25 +207,55 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             : freshManifest.sourcePdfName
           : null
 
+      const targetPageIndex = cachedSession
+        ? cachedSession.currentPageIndex
+        : freshManifest.lastPageIndex
       const clampedIndex = Math.min(
-        Math.max(0, freshManifest.lastPageIndex),
+        Math.max(0, targetPageIndex),
         Math.max(0, freshManifest.pages.length - 1)
       )
 
       useAnnotationStore.getState().bindDocument(entry.relDir, entry.id)
       useTabsStore.getState().addOrFocusTab(entry)
 
-      const initialZoom = freshManifest.lastZoom || 1
+      const initialZoom = cachedSession
+        ? cachedSession.zoom
+        : freshManifest.lastZoom || 1
+      const initialZoomMode: ZoomMode = cachedSession
+        ? cachedSession.zoomMode
+        : freshManifest.lastZoom && freshManifest.lastZoom !== 1
+          ? 'custom'
+          : 'fit-width'
+
+      if (!cachedSession) {
+        docSessionCache.set(entry.id, {
+          manifest: freshManifest,
+          currentPageIndex: clampedIndex,
+          zoom: initialZoom,
+          zoomMode: initialZoomMode,
+          outline: [],
+          scrollTop: null,
+          scrollLeft: null,
+          lastUsed: Date.now()
+        })
+        evictSessionCacheIfNeeded()
+      } else {
+        cachedSession.lastUsed = Date.now()
+      }
+
       set({
         activeDoc: { entry, manifest: freshManifest, pdfRelPath },
         currentPageIndex: clampedIndex,
-        scrollToPageRequest: { index: clampedIndex, nonce: Date.now() },
+        scrollToPageRequest:
+          cachedSession && cachedSession.scrollTop !== null
+            ? null
+            : { index: clampedIndex, nonce: Date.now() },
         zoom: initialZoom,
         visualZoom: initialZoom,
         targetZoom: initialZoom,
         zoomRequest: null,
-        zoomMode: freshManifest.lastZoom && freshManifest.lastZoom !== 1 ? 'custom' : 'fit-width',
-        outline: []
+        zoomMode: initialZoomMode,
+        outline: cachedSession?.outline ?? []
       })
 
       // Update lastOpenedAt in background
@@ -160,13 +263,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         lastOpenedAt: new Date().toISOString()
       })
 
-      // Extract embedded PDF TOC outline & lazy page-1 cover thumbnail
+      // Extract embedded PDF TOC outline & lazy page-1 cover thumbnail (skip if already cached)
       if (pdfRelPath) {
-        void pdfCache.extractOutline(pdfRelPath).then((outline) => {
-          if (get().activeDoc?.entry.id === entry.id) {
-            set({ outline })
-          }
-        })
+        if (!cachedSession || cachedSession.outline.length === 0) {
+          void pdfCache.extractOutline(pdfRelPath).then((outline) => {
+            const s = docSessionCache.get(entry.id)
+            if (s) s.outline = outline
+            if (get().activeDoc?.entry.id === entry.id) {
+              set({ outline })
+            }
+          })
+        }
 
         if (!entry.hasCoverThumb) {
           void pdfCache.generateCoverThumbnail(pdfRelPath).then((bytes) => {
@@ -180,6 +287,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       toast.error('Unable to open document', {
         description: err instanceof Error ? err.message : undefined
       })
+    }
+  },
+
+  prefetchDocument: async (entry) => {
+    try {
+      if (get().activeDoc?.entry.id === entry.id) return
+      let session = docSessionCache.get(entry.id)
+      if (!session) {
+        const manifest = await window.notifyAPI.fs.readManifest(entry.relDir, entry.id)
+        const clampedIndex = Math.min(
+          Math.max(0, manifest.lastPageIndex),
+          Math.max(0, manifest.pages.length - 1)
+        )
+        const initialZoom = manifest.lastZoom || 1
+        session = {
+          manifest,
+          currentPageIndex: clampedIndex,
+          zoom: initialZoom,
+          zoomMode: manifest.lastZoom && manifest.lastZoom !== 1 ? 'custom' : 'fit-width',
+          outline: [],
+          scrollTop: null,
+          scrollLeft: null,
+          lastUsed: Date.now()
+        }
+        docSessionCache.set(entry.id, session)
+        evictSessionCacheIfNeeded()
+      }
+
+      const targetPage = session.manifest.pages[session.currentPageIndex]
+      if (targetPage) {
+        void useAnnotationStore.getState().prefetchPage(entry.relDir, entry.id, targetPage.id)
+      }
+      if (session.manifest.kind === 'pdf' && session.manifest.sourcePdfName) {
+        const pdfRelPath = entry.relDir
+          ? `${entry.relDir}/${session.manifest.sourcePdfName}`
+          : session.manifest.sourcePdfName
+        void pdfCache.getDocument(pdfRelPath).catch(() => {})
+      }
+    } catch {
+      // Ignore prefetch errors
     }
   },
 
@@ -350,7 +497,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
-      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+      scrollToPageRequest: { index: insertAt, nonce: Date.now(), behavior: 'smooth' },
+      highlightedPageId: newPages[0]?.id ?? null
     })
     toast.success(
       count === 1
@@ -389,7 +537,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
-      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+      scrollToPageRequest: { index: insertAt, nonce: Date.now(), behavior: 'smooth' },
+      highlightedPageId: newPages[0]?.id ?? null
     })
     toast.success(
       `Imported ${newPages.length} ${newPages.length === 1 ? 'page' : 'pages'} at Page ${insertAt + 1}`
@@ -467,7 +616,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
-      scrollToPageRequest: { index: insertAt, nonce: Date.now() }
+      scrollToPageRequest: { index: insertAt, nonce: Date.now(), behavior: 'smooth' },
+      highlightedPageId: newPageId
     })
     toast.success(`Duplicated Page ${pageIndex + 1}`)
   },

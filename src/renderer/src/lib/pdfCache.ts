@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { getDesiredDpr, type PageTileRect } from './viewportCanvas'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -18,7 +19,7 @@ interface CachedBitmap {
   lastUsed: number
 }
 
-const MAX_CACHED_PAGES = 14
+const MAX_CACHED_PAGES = 28
 
 class PdfEngineCache {
   private docs = new Map<string, Promise<PDFDocumentProxy>>()
@@ -105,6 +106,33 @@ class PdfEngineCache {
     }
   }
 
+  /**
+   * Synchronous fast-path: blits an already-cached PDF page bitmap before first paint
+   * so switching between open PDF tabs has ZERO blank-canvas flash!
+   */
+  drawCachedPageSync(
+    relPath: string,
+    pdfPageIndex: number,
+    scale: number,
+    rotation: number,
+    targetCanvas: HTMLCanvasElement
+  ): boolean {
+    const desiredDpr = getDesiredDpr(1.75, 3)
+    const quantScale = Math.round(scale * 100) / 100
+    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(2)}r${rotation}d${desiredDpr.toFixed(2)}`
+    const cached = this.pageBitmaps.get(cacheKey)
+    if (!cached) return false
+    cached.lastUsed = Date.now()
+    targetCanvas.width = cached.canvas.width
+    targetCanvas.height = cached.canvas.height
+    const ctx = targetCanvas.getContext('2d')
+    if (ctx) {
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+      ctx.drawImage(cached.canvas, 0, 0)
+    }
+    return true
+  }
+
   async renderPageToCanvas(
     relPath: string,
     pdfPageIndex: number,
@@ -113,8 +141,8 @@ class PdfEngineCache {
     targetCanvas: HTMLCanvasElement,
     taskKey: string
   ): Promise<{ width: number; height: number }> {
-    // Supersample at least 1.75x (up to 2.5x on HiDPI) capped at 4K (3840px) per page for crisp text + zero lag
-    const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
+    // Supersample at least 1.75x (up to 3x on HiDPI) capped at 4K (3840px) per full page for crisp text + zero lag
+    const desiredDpr = getDesiredDpr(1.75, 3)
     const quantScale = Math.round(scale * 100) / 100
     const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(2)}r${rotation}d${desiredDpr.toFixed(2)}`
 
@@ -190,6 +218,69 @@ class PdfEngineCache {
     }
 
     return { width: viewport.width, height: viewport.height }
+  }
+
+  /**
+   * Renders ONLY the visible viewport-clipped tile of a PDF page at full native HiDPI resolution.
+   * Keeps text and vector graphics razor-sharp at 200%–500%+ zoom with bounded GPU memory.
+   */
+  async renderPageTileToCanvas(
+    relPath: string,
+    pdfPageIndex: number,
+    scale: number,
+    rotation: number,
+    displayWidth: number,
+    displayHeight: number,
+    tile: PageTileRect,
+    targetCanvas: HTMLCanvasElement,
+    taskKey: string
+  ): Promise<void> {
+    const prevTask = this.activeTasks.get(taskKey)
+    if (prevTask) {
+      try {
+        prevTask.cancel()
+      } catch {
+        // ignore
+      }
+    }
+
+    const doc = await this.getDocument(relPath)
+    const page = await doc.getPage(pdfPageIndex + 1)
+    const viewport = page.getViewport({ scale, rotation })
+    const scaleX = (displayWidth / Math.max(1, viewport.width)) * tile.dpr
+    const scaleY = (displayHeight / Math.max(1, viewport.height)) * tile.dpr
+
+    const offscreen = document.createElement('canvas')
+    offscreen.width = Math.max(1, tile.backingWidth)
+    offscreen.height = Math.max(1, tile.backingHeight)
+    const offCtx = offscreen.getContext('2d')
+    if (!offCtx) return
+
+    const renderTask = page.render({
+      canvasContext: offCtx,
+      canvas: offscreen,
+      viewport,
+      transform: [scaleX, 0, 0, scaleY, -tile.x * tile.dpr, -tile.y * tile.dpr],
+      annotationMode: pdfjsLib.AnnotationMode.ENABLE
+    })
+    this.activeTasks.set(taskKey, renderTask)
+
+    try {
+      await renderTask.promise
+    } finally {
+      if (this.activeTasks.get(taskKey) === renderTask) {
+        this.activeTasks.delete(taskKey)
+      }
+    }
+
+    targetCanvas.width = offscreen.width
+    targetCanvas.height = offscreen.height
+    const targetCtx = targetCanvas.getContext('2d')
+    if (targetCtx) {
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0)
+      targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+      targetCtx.drawImage(offscreen, 0, 0)
+    }
   }
 
   cancelTask(taskKey: string): void {

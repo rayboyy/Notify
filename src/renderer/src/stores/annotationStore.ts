@@ -9,7 +9,27 @@ interface HistoryEntry {
 }
 
 const MAX_UNDO_STEPS = 200
+const MAX_CACHED_DOCS = 8
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+interface CachedDocAnnotations {
+  pages: Record<string, PageAnnotationData>
+  undoStack: HistoryEntry[]
+  redoStack: HistoryEntry[]
+  lastUsed: number
+}
+
+const docAnnotationCache = new Map<string, CachedDocAnnotations>()
+
+function evictAnnotationCacheIfNeeded(): void {
+  if (docAnnotationCache.size <= MAX_CACHED_DOCS) return
+  const sorted = Array.from(docAnnotationCache.entries()).sort(
+    (a, b) => a[1].lastUsed - b[1].lastUsed
+  )
+  for (let i = 0; i < docAnnotationCache.size - MAX_CACHED_DOCS; i++) {
+    docAnnotationCache.delete(sorted[i][0])
+  }
+}
 
 function emptyPageData(pageId: string): PageAnnotationData {
   return {
@@ -48,6 +68,7 @@ interface AnnotationState {
 
   bindDocument: (relDir: string, notebookId: string) => void
   unbindDocument: () => Promise<void>
+  prefetchPage: (relDir: string, notebookId: string, pageId: string) => Promise<void>
   ensurePageLoaded: (pageId: string) => Promise<void>
 
   addStroke: (pageId: string, stroke: Stroke) => void
@@ -79,22 +100,88 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   redoStack: [],
 
   bindDocument: (relDir, notebookId) => {
+    const prev = get()
     const key = `${relDir}::${notebookId}`
-    if (get().docKey === key) return
+    if (prev.docKey === key) return
+
+    // Snapshot outgoing document's loaded pages & undo history into LRU cache for instant 0ms tab switching
+    if (prev.docKey) {
+      docAnnotationCache.set(prev.docKey, {
+        pages: prev.pages,
+        undoStack: prev.undoStack,
+        redoStack: prev.redoStack,
+        lastUsed: Date.now()
+      })
+      evictAnnotationCacheIfNeeded()
+
+      // Flush any unsaved dirty pages of the outgoing doc asynchronously in the background (never blocks switch!)
+      const dirtyIds = Object.keys(prev.dirtyPages)
+      if (dirtyIds.length > 0) {
+        const outRelDir = prev.relDir
+        const outNotebookId = prev.notebookId
+        for (const pageId of dirtyIds) {
+          const pageData = prev.pages[pageId]
+          if (pageData) {
+            void window.notifyAPI.annotations
+              .savePage(outRelDir, outNotebookId, pageId, pageData, true)
+              .catch(() => {})
+          }
+        }
+      }
+    }
+
     for (const timer of saveTimers.values()) clearTimeout(timer)
     saveTimers.clear()
+
+    const cached = docAnnotationCache.get(key)
+    if (cached) {
+      cached.lastUsed = Date.now()
+    }
 
     set({
       docKey: key,
       relDir,
       notebookId,
-      pages: {},
+      pages: cached?.pages ?? {},
       loadingPages: {},
       dirtyPages: {},
       saveStatus: 'idle',
-      undoStack: [],
-      redoStack: []
+      undoStack: cached?.undoStack ?? [],
+      redoStack: cached?.redoStack ?? []
     })
+  },
+
+  prefetchPage: async (relDir, notebookId, pageId) => {
+    const key = `${relDir}::${notebookId}`
+    const state = get()
+    if (state.docKey === key) {
+      await state.ensurePageLoaded(pageId)
+      return
+    }
+    const existing = docAnnotationCache.get(key)
+    if (existing?.pages[pageId]) return
+    try {
+      const data = await window.notifyAPI.annotations.loadPage(relDir, notebookId, pageId)
+      const latest = get()
+      if (latest.docKey === key) {
+        if (!latest.pages[pageId]) {
+          set((s) => ({ pages: { ...s.pages, [pageId]: data } }))
+        }
+        return
+      }
+      const entry = docAnnotationCache.get(key) ?? {
+        pages: {},
+        undoStack: [],
+        redoStack: [],
+        lastUsed: Date.now()
+      }
+      entry.pages = { ...entry.pages, [pageId]: data }
+      entry.lastUsed = Date.now()
+      docAnnotationCache.set(key, entry)
+      evictAnnotationCacheIfNeeded()
+    } catch {
+      // Ignore prefetch errors
+    }
   },
 
   unbindDocument: async () => {

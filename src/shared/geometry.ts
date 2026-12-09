@@ -211,14 +211,75 @@ export function splitStrokeByEraser(
 }
 
 export interface RecognizedShapeResult {
-  kind: 'line' | 'ellipse' | 'rect'
+  kind: 'line' | 'ellipse' | 'rect' | 'triangle'
   points: InkPoint[]
 }
 
+function simplifyRDP(pts: InkPoint[], epsilon: number): InkPoint[] {
+  if (pts.length <= 2) return pts
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  let maxDist = 0
+  let maxIdx = 0
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = pointToSegmentDistance(pts[i][0], pts[i][1], first[0], first[1], last[0], last[1])
+    if (d > maxDist) {
+      maxDist = d
+      maxIdx = i
+    }
+  }
+  if (maxDist > epsilon) {
+    const left = simplifyRDP(pts.slice(0, maxIdx + 1), epsilon)
+    const right = simplifyRDP(pts.slice(maxIdx), epsilon)
+    return [...left.slice(0, -1), ...right]
+  }
+  return [first, last]
+}
+
 /**
- * Smart Hold-to-Shape recognizer: detects whether a rough hand-drawn stroke
- * resembles a straight line, circle/ellipse, or rectangle and generates clean
- * snapped polyline points.
+ * Generates a closed sharp-cornered polygon polyline whose vertices are repeated
+ * (clamped B-spline knot multiplicity) so 2-pass Gaussian smoothing + quadratic B-spline
+ * renders 100% razor-sharp corners with zero corner rounding and zero closing gap.
+ */
+function buildSharpClosedPolygon(vertices: Array<[number, number]>, segsPerEdge = 10): InkPoint[] {
+  const out: InkPoint[] = []
+  const n = vertices.length
+  if (n < 3) return out
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = vertices[i]
+    const [x2, y2] = vertices[(i + 1) % n]
+    // Repeat corner 3x so Gaussian smoothing keeps every corner 100% razor-sharp
+    out.push([x1, y1, 0.5], [x1, y1, 0.5], [x1, y1, 0.5])
+    for (let s = 1; s < segsPerEdge; s++) {
+      const t = s / segsPerEdge
+      out.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0.5])
+    }
+  }
+  const [sx, sy] = vertices[0]
+  out.push([sx, sy, 0.5], [sx, sy, 0.5], [sx, sy, 0.5])
+  return quantizePoints(out)
+}
+
+function avgDistanceToPolygon(points: InkPoint[], vertices: Array<[number, number]>): number {
+  let sum = 0
+  const n = vertices.length
+  for (const [x, y] of points) {
+    let minD = Infinity
+    for (let i = 0; i < n; i++) {
+      const [x1, y1] = vertices[i]
+      const [x2, y2] = vertices[(i + 1) % n]
+      const d = pointToSegmentDistance(x, y, x1, y1, x2, y2)
+      if (d < minD) minD = d
+    }
+    sum += minD
+  }
+  return sum / Math.max(1, points.length)
+}
+
+/**
+ * Smart Hold-to-Shape recognizer: detects whether a hand-drawn stroke resembles
+ * a straight line, circle/ellipse, triangle, or rectangle/square and generates
+ * clean, seamlessly closed snapped geometry.
  */
 export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | null {
   if (points.length < 6) return null
@@ -231,21 +292,26 @@ export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | 
   const diag = Math.hypot(w, h)
   if (diag < 18) return null
 
+  let pathLen = 0
+  for (let i = 1; i < points.length; i++) {
+    pathLen += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+  }
+
   const chord = Math.hypot(last[0] - first[0], last[1] - first[1])
 
   // 1. Straight line check (open stroke with low perpendicular deviation)
-  if (chord > diag * 0.72) {
+  if (chord > diag * 0.72 && pathLen < chord * 1.25) {
     let maxDev = 0
     for (const [x, y] of points) {
       const d = pointToSegmentDistance(x, y, first[0], first[1], last[0], last[1])
       if (d > maxDev) maxDev = d
     }
-    if (maxDev < Math.max(10, chord * 0.11)) {
+    if (maxDev < Math.max(10, chord * 0.12)) {
       let ex = last[0]
       let ey = last[1]
       const angle = Math.abs((Math.atan2(ey - first[1], ex - first[0]) * 180) / Math.PI)
-      if (angle < 5 || angle > 175) ey = first[1]
-      else if (Math.abs(angle - 90) < 5) ex = first[0]
+      if (angle < 6 || angle > 174) ey = first[1]
+      else if (Math.abs(angle - 90) < 6) ex = first[0]
 
       const steps = 12
       const linePts: InkPoint[] = []
@@ -257,17 +323,19 @@ export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | 
     }
   }
 
-  // 2. Closed shape checks (circle/ellipse vs rectangle)
-  if (chord < diag * 0.34 && w > 16 && h > 16) {
+  // 2. Closed shape checks (forgiving closure threshold + overshot loop detection)
+  const isClosed = chord < diag * 0.48 || (pathLen > diag * 2.1 && chord < diag * 0.65)
+  if (isClosed && w > 14 && h > 14) {
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
     const rx = w / 2
     const ry = h / 2
 
+    // Compute normalized ellipse error & axis-aligned rectangle error
     let ellipseErrSum = 0
     let rectErrSum = 0
     for (const [x, y] of points) {
-      const normDist = Math.hypot((x - cx) / rx, (y - cy) / ry)
+      const normDist = Math.hypot((x - cx) / Math.max(1, rx), (y - cy) / Math.max(1, ry))
       ellipseErrSum += Math.abs(normDist - 1)
 
       const dEdge = Math.min(
@@ -282,38 +350,74 @@ export function recognizeHeldShape(points: InkPoint[]): RecognizedShapeResult | 
     const avgEllipseErr = ellipseErrSum / points.length
     const avgRectErr = rectErrSum / points.length
 
-    if (avgEllipseErr < 0.22 && avgEllipseErr <= avgRectErr * 1.15) {
+    // Check triangle via RDP simplification of the closed stroke
+    const simplified = simplifyRDP(points, diag * 0.085)
+    // Remove closing duplicate vertex if start & end are close
+    const polyVerts: Array<[number, number]> = simplified.map(([x, y]) => [x, y])
+    if (
+      polyVerts.length > 3 &&
+      Math.hypot(
+        polyVerts[0][0] - polyVerts[polyVerts.length - 1][0],
+        polyVerts[0][1] - polyVerts[polyVerts.length - 1][1]
+      ) <
+        diag * 0.32
+    ) {
+      polyVerts.pop()
+    }
+
+    let triangleErr = Infinity
+    if (polyVerts.length === 3) {
+      triangleErr = avgDistanceToPolygon(points, polyVerts) / Math.max(rx, ry)
+    }
+
+    // Pick the best-fitting closed primitive: Triangle vs Ellipse/Circle vs Rectangle/Square
+    if (triangleErr < 0.22 && triangleErr < avgEllipseErr * 0.92 && triangleErr <= avgRectErr * 0.95) {
+      return {
+        kind: 'triangle',
+        points: buildSharpClosedPolygon(polyVerts, 10)
+      }
+    }
+
+    if (avgEllipseErr < 0.26 && avgEllipseErr <= avgRectErr * 1.12) {
       const aspect = rx / ry
-      const finalRx = aspect > 0.85 && aspect < 1.18 ? (rx + ry) / 2 : rx
-      const finalRy = aspect > 0.85 && aspect < 1.18 ? (rx + ry) / 2 : ry
+      const isCircle = aspect > 0.82 && aspect < 1.22
+      const finalRx = isCircle ? (rx + ry) / 2 : rx
+      const finalRy = isCircle ? (rx + ry) / 2 : ry
       const ellipsePts: InkPoint[] = []
-      const segments = 48
-      for (let i = 0; i <= segments; i++) {
+      const segments = 64
+      // Overlap by 1 segment so the quadratic B-spline seam closes seamlessly with zero kink
+      for (let i = 0; i <= segments + 1; i++) {
         const a = (i / segments) * Math.PI * 2
         ellipsePts.push([cx + Math.cos(a) * finalRx, cy + Math.sin(a) * finalRy, 0.5])
       }
       return { kind: 'ellipse', points: quantizePoints(ellipsePts) }
     }
 
-    if (avgRectErr < 0.22) {
-      const corners: Array<[number, number]> = [
-        [minX, minY],
-        [maxX, minY],
-        [maxX, maxY],
-        [minX, maxY],
-        [minX, minY]
-      ]
-      const rectPts: InkPoint[] = []
-      for (let c = 0; c < 4; c++) {
-        const [x1, y1] = corners[c]
-        const [x2, y2] = corners[c + 1]
-        for (let s = 0; s < 8; s++) {
-          const t = s / 8
-          rectPts.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0.5])
-        }
+    if (avgRectErr < 0.26) {
+      const aspect = w / h
+      let x0 = minX
+      let y0 = minY
+      let x1 = maxX
+      let y1 = maxY
+      if (aspect > 0.84 && aspect < 1.19) {
+        const side = (w + h) / 2
+        x0 = cx - side / 2
+        x1 = cx + side / 2
+        y0 = cy - side / 2
+        y1 = cy + side / 2
       }
-      rectPts.push([minX, minY, 0.5])
-      return { kind: 'rect', points: quantizePoints(rectPts) }
+      return {
+        kind: 'rect',
+        points: buildSharpClosedPolygon(
+          [
+            [x0, y0],
+            [x1, y0],
+            [x1, y1],
+            [x0, y1]
+          ],
+          10
+        )
+      }
     }
   }
 

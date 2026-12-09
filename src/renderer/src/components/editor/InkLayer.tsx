@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { InkPoint, Shape, Stroke } from '@shared/schemas'
 import {
@@ -21,6 +21,7 @@ import { useToolStore } from '@renderer/stores/toolStore'
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { recognizeHandwrittenStrokes } from '@renderer/lib/ocrService'
+import { usePageTileRect, type PageTileRect } from '@renderer/lib/viewportCanvas'
 import { LassoOverlay, type LassoSelection } from '@renderer/components/objects/LassoOverlay'
 
 interface InkLayerProps {
@@ -53,6 +54,7 @@ export function InkLayer({
   zoom,
   isDarkPaper
 }: InkLayerProps) {
+  const layerRef = useRef<HTMLDivElement | null>(null)
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -86,9 +88,9 @@ export function InkLayer({
   const eraseDidMutateRef = useRef(false)
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastHoldOriginRef = useRef<[number, number] | null>(null)
+  const snappedHoldKindRef = useRef<'line' | 'ellipse' | 'rect' | 'triangle' | null>(null)
 
   const [selection, setSelection] = useState<LassoSelection | null>(null)
-  const [renderZoom, setRenderZoom] = useState(zoom)
   const draggingSelectionRef = useRef(false)
   const eraserCursorRef = useRef<HTMLDivElement | null>(null)
   const penNibCursorRef = useRef<HTMLDivElement | null>(null)
@@ -98,12 +100,6 @@ export function InkLayer({
   const renderedStrokesRef = useRef<Stroke[]>([])
   const renderedShapesRef = useRef<Shape[]>([])
   const renderedKeyRef = useRef<string>('')
-
-  // Debounce heavy canvas backing-buffer resize right after smooth zoom commits so ink NEVER flashes or shifts!
-  useEffect(() => {
-    const t = window.setTimeout(() => setRenderZoom(zoom), 40)
-    return () => window.clearTimeout(t)
-  }, [zoom])
 
   useEffect(() => {
     return () => {
@@ -178,29 +174,43 @@ export function InkLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, pageData, pageId, pageIndex])
 
-  const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
-  const cssW = Math.max(1, Math.round(widthPt * renderZoom))
-  const cssH = Math.max(1, Math.round(heightPt * renderZoom))
-  const maxEdge = Math.max(cssW * desiredDpr, cssH * desiredDpr)
-  const dpr = maxEdge > 2560 ? desiredDpr * (2560 / maxEdge) : desiredDpr
-  const backingW = Math.max(1, Math.round(cssW * dpr))
-  const backingH = Math.max(1, Math.round(cssH * dpr))
-  const canvasRenderKey = `${backingW}x${backingH}@${renderZoom}@${dpr}@${isDarkPaper ? 1 : 0}`
+  const displayW = Math.max(1, Math.round(widthPt * zoom))
+  const displayH = Math.max(1, Math.round(heightPt * zoom))
+  // Viewport-clipped HiDPI tile: keeps pen, marker, highlighter, and shapes 100% razor-sharp at 200%–500%+ zoom!
+  const tile = usePageTileRect(layerRef, displayW, displayH, {
+    fullPageMaxEdge: 2560,
+    tileMaxEdge: 4096,
+    overscanPx: 220,
+    hysteresisPx: 48
+  })
+  const tileRef = useRef(tile)
+  tileRef.current = tile
+
+  const backingW = tile.backingWidth
+  const backingH = tile.backingHeight
+  const canvasRenderKey = `${tile.x},${tile.y},${backingW}x${backingH}@${displayW}x${displayH}@${tile.dpr}@${isDarkPaper ? 1 : 0}`
+
+  const applyTileTransform = (ctx: CanvasRenderingContext2D, t: PageTileRect) => {
+    const scaleX = (displayW / Math.max(1, widthPt)) * t.dpr
+    const scaleY = (displayH / Math.max(1, heightPt)) * t.dpr
+    ctx.setTransform(scaleX, 0, 0, scaleY, -t.x * t.dpr, -t.y * t.dpr)
+  }
 
   const redrawCommitted = (overrideStrokes?: Stroke[], overrideShapes?: Shape[]) => {
     const canvas = committedCanvasRef.current
     if (!canvas) return
-    if (canvas.width !== backingW || canvas.height !== backingH) {
-      canvas.width = backingW
-      canvas.height = backingH
+    const t = tileRef.current
+    if (canvas.width !== t.backingWidth || canvas.height !== t.backingHeight) {
+      canvas.width = t.backingWidth
+      canvas.height = t.backingHeight
     }
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, backingW, backingH)
-    ctx.scale(renderZoom * dpr, renderZoom * dpr)
+    ctx.clearRect(0, 0, t.backingWidth, t.backingHeight)
+    applyTileTransform(ctx, t)
 
     const hideSel = draggingSelectionRef.current && selection
     const hiddenStrokeSet = hideSel ? new Set(selection.strokeIds) : null
@@ -208,8 +218,27 @@ export function InkLayer({
 
     const strokes = overrideStrokes ?? pageData?.strokes ?? []
     const shapes = overrideShapes ?? pageData?.shapes ?? []
+
+    // Spatial culling when zoomed into a clipped tile for ultra-fast redraws
+    const invScaleX = widthPt / Math.max(1, displayW)
+    const invScaleY = heightPt / Math.max(1, displayH)
+    const cullPad = 16
+    const tileMinX = t.x * invScaleX - cullPad
+    const tileMinY = t.y * invScaleY - cullPad
+    const tileMaxX = (t.x + t.width) * invScaleX + cullPad
+    const tileMaxY = (t.y + t.height) * invScaleY + cullPad
+
     for (const stroke of strokes) {
       if (hiddenStrokeSet?.has(stroke.id)) continue
+      if (
+        t.isClipped &&
+        (stroke.bbox[2] < tileMinX ||
+          stroke.bbox[0] > tileMaxX ||
+          stroke.bbox[3] < tileMinY ||
+          stroke.bbox[1] > tileMaxY)
+      ) {
+        continue
+      }
       drawStrokeOnContext(ctx, stroke, { isLive: false, isDarkPaper })
     }
     for (const shape of shapes) {
@@ -227,7 +256,7 @@ export function InkLayer({
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const strokes = pageData?.strokes ?? []
     const shapes = pageData?.shapes ?? []
     const prevStrokes = renderedStrokesRef.current
@@ -248,8 +277,7 @@ export function InkLayer({
       const ctx = canvas?.getContext('2d')
       if (canvas && ctx && canvas.width === backingW && canvas.height === backingH) {
         ctx.save()
-        ctx.setTransform(1, 0, 0, 1, 0, 0)
-        ctx.scale(renderZoom * dpr, renderZoom * dpr)
+        applyTileTransform(ctx, tileRef.current)
         for (let i = prevStrokes.length; i < strokes.length; i++) {
           drawStrokeOnContext(ctx, strokes[i], { isLive: false, isDarkPaper })
         }
@@ -261,14 +289,17 @@ export function InkLayer({
 
     redrawCommitted()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageData?.strokes, pageData?.shapes, backingW, backingH, renderZoom, dpr, isDarkPaper])
+  }, [pageData?.strokes, pageData?.shapes, canvasRenderKey])
 
   useEffect(() => {
     const live = liveCanvasRef.current
     if (!live) return
     live.width = backingW
     live.height = backingH
-  }, [backingW, backingH])
+    if (activeStrokeRef.current) {
+      scheduleLiveStrokeDraw()
+    }
+  }, [backingW, backingH, tile.x, tile.y])
 
   const clearLiveCanvas = () => {
     if (liveRafRef.current !== null) {
@@ -295,7 +326,7 @@ export function InkLayer({
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, live.width, live.height)
-      ctx.scale(renderZoom * dpr, renderZoom * dpr)
+      applyTileTransform(ctx, tileRef.current)
       drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
       ctx.restore()
     })
@@ -314,7 +345,7 @@ export function InkLayer({
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    ctx.scale(renderZoom * dpr, renderZoom * dpr)
+    applyTileTransform(ctx, tileRef.current)
     drawShapeOnContext(ctx, shape)
     ctx.restore()
   }
@@ -327,11 +358,11 @@ export function InkLayer({
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    ctx.scale(renderZoom * dpr, renderZoom * dpr)
+    applyTileTransform(ctx, tileRef.current)
     ctx.strokeStyle = '#7c3aed'
     ctx.fillStyle = 'rgba(124, 58, 237, 0.12)'
-    ctx.lineWidth = 1.5 / renderZoom
-    ctx.setLineDash([5 / renderZoom, 4 / renderZoom])
+    ctx.lineWidth = 1.5 / zoom
+    ctx.setLineDash([5 / zoom, 4 / zoom])
     ctx.beginPath()
     if (mode === 'rect') {
       const [x1, y1] = pts[0]
@@ -348,7 +379,7 @@ export function InkLayer({
   }
 
   const getCanonicalPoint = (e: PointerEvent | React.PointerEvent, allowToolSnap = false): InkPoint => {
-    const rect = cachedRectRef.current ?? liveCanvasRef.current!.getBoundingClientRect()
+    const rect = cachedRectRef.current ?? layerRef.current!.getBoundingClientRect()
     // Map pointer position accurately using live rect dimensions -> canonical pts (exact even mid-zoom!)
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * widthPt
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * heightPt
@@ -462,28 +493,30 @@ export function InkLayer({
   }
 
   const scheduleHoldToShape = (x: number, y: number) => {
+    if (snappedHoldKindRef.current !== null) return
     const toolState = useToolStore.getState()
     if (!toolState.holdToShape || activeTool !== 'pen' || toolState.ruler.visible || toolState.protractor.visible) {
       return
     }
     const origin = lastHoldOriginRef.current
-    if (!origin || Math.hypot(x - origin[0], y - origin[1]) > 3.5) {
+    if (!origin || Math.hypot(x - origin[0], y - origin[1]) > 4.5) {
       lastHoldOriginRef.current = [x, y]
       clearHoldTimer()
       holdTimerRef.current = setTimeout(() => {
         const st = activeStrokeRef.current
-        if (!st || st.points.length < 8) return
+        if (!st || st.points.length < 6 || snappedHoldKindRef.current !== null) return
         const recognized = recognizeHeldShape(st.points)
         if (recognized) {
+          snappedHoldKindRef.current = recognized.kind
           st.points = recognized.points
           st.bbox = computePointsBBox(recognized.points, st.size)
           drawLiveStroke(st)
         }
-      }, 380)
+      }, 360)
     }
   }
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const toolState = useToolStore.getState()
     if (toolState.activeTool === 'pan' || toolState.activeTool === 'laser' || toolState.activeTool === 'text') return
 
@@ -526,10 +559,14 @@ export function InkLayer({
       const pt = getCanonicalPoint(e, toolState.activeTool === 'line')
       shapeOriginRef.current = [pt[0], pt[1]]
       const shapeType = toolState.activeTool === 'line' ? 'line' : toolState.shapeType
+      const isShapeTool = toolState.activeTool === 'shape'
+      const fillHex = toolState.shapeFillColor || toolState.activeColor
       const fillColor =
-        toolState.shapeFillEnabled && toolState.activeTool === 'shape'
-          ? hexToRgba(toolState.activeColor, toolState.shapeFillOpacity)
+        isShapeTool && toolState.shapeFillEnabled && toolState.shapeFillOpacity > 0
+          ? hexToRgba(fillHex, toolState.shapeFillOpacity)
           : 'transparent'
+      const strokeColor =
+        !isShapeTool || toolState.shapeBorderEnabled ? toolState.activeColor : 'transparent'
 
       const shape: Shape = {
         id: makeId('sh'),
@@ -549,7 +586,7 @@ export function InkLayer({
                 [pt[0], pt[1]]
               ]
             : undefined,
-        strokeColor: toolState.activeColor,
+        strokeColor,
         strokeWidth: toolState.shapeStrokeWidth,
         fillColor,
         opacity: 1,
@@ -584,10 +621,11 @@ export function InkLayer({
 
     activeStrokeRef.current = stroke
     lastHoldOriginRef.current = [pt[0], pt[1]]
+    snappedHoldKindRef.current = null
     drawLiveStroke(stroke)
   }
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const toolState = useToolStore.getState()
     const rect = cachedRectRef.current ?? e.currentTarget.getBoundingClientRect()
     const localX = e.clientX - rect.left
@@ -667,6 +705,31 @@ export function InkLayer({
     const stroke = activeStrokeRef.current
     if (!stroke) return
 
+    // Once Hold-to-Shape has snapped:
+    // - Closed shapes (circle, ellipse, rect, triangle) stay 100% locked (zero stray tail/Pac-Man corruption!)
+    // - Straight lines smoothly aim their endpoint while you keep holding!
+    if (snappedHoldKindRef.current !== null) {
+      if (snappedHoldKindRef.current === 'line' && stroke.points.length >= 2) {
+        const start = stroke.points[0]
+        const end = getCanonicalPoint(e, true)
+        let ex = end[0]
+        let ey = end[1]
+        const angle = Math.abs((Math.atan2(ey - start[1], ex - start[0]) * 180) / Math.PI)
+        if (angle < 5 || angle > 175) ey = start[1]
+        else if (Math.abs(angle - 90) < 5) ex = start[0]
+        const steps = 12
+        const linePts: InkPoint[] = []
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps
+          linePts.push([start[0] + (ex - start[0]) * t, start[1] + (ey - start[1]) * t, 0.5])
+        }
+        stroke.points = linePts
+        stroke.bbox = computePointsBBox(linePts, stroke.size)
+        scheduleLiveStrokeDraw()
+      }
+      return
+    }
+
     if (stroke.tool === 'highlighter' && toolState.highlighterStraightLine) {
       const start = stroke.points[0]
       const end = getCanonicalPoint(e, true)
@@ -706,12 +769,13 @@ export function InkLayer({
     scheduleLiveStrokeDraw()
   }
 
-  const finishInteraction = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const finishInteraction = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerIdRef.current !== e.pointerId) return
     clearHoldTimer()
     activePointerIdRef.current = null
     cachedRectRef.current = null
     lastHoldOriginRef.current = null
+    snappedHoldKindRef.current = null
 
     const toolState = useToolStore.getState()
     const wasBarrelLasso = isBarrelLassoRef.current
@@ -1002,32 +1066,47 @@ export function InkLayer({
 
   return (
     <div
-      className={`absolute inset-0 z-10 ${isPassThrough ? 'pointer-events-none' : 'pointer-events-auto'}`}
+      ref={layerRef}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishInteraction}
+      onPointerCancel={finishInteraction}
+      onPointerLeave={() => {
+        if (eraserCursorRef.current) eraserCursorRef.current.style.opacity = '0'
+        if (penNibCursorRef.current) penNibCursorRef.current.style.opacity = '0'
+      }}
+      className={`absolute inset-0 z-10 ${
+        isPassThrough
+          ? 'pointer-events-none'
+          : `pointer-events-auto ${activeTool === 'eraser' ? 'cursor-none' : 'cursor-default'}`
+      }`}
       style={{ touchAction: isPassThrough ? 'auto' : 'none' }}
     >
-      {/* Layer 2: Committed Ink & Shapes Canvas */}
+      {/* Layer 2: Committed Ink & Shapes Canvas (viewport-clipped HiDPI at deep zoom) */}
       <canvas
         ref={committedCanvasRef}
         data-layer="committed-ink"
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none absolute"
+        style={{
+          left: tile.x,
+          top: tile.y,
+          width: tile.width,
+          height: tile.height
+        }}
       />
 
-      {/* Layer 3: Active Live Stroke / Shape / Lasso Canvas — native crisp Windows cursor */}
+      {/* Layer 3: Active Live Stroke / Shape / Lasso Canvas (viewport-clipped HiDPI at deep zoom) */}
       <canvas
         ref={liveCanvasRef}
         data-layer="live-ink"
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishInteraction}
-        onPointerCancel={finishInteraction}
-        onPointerLeave={() => {
-          if (eraserCursorRef.current) eraserCursorRef.current.style.opacity = '0'
-          if (penNibCursorRef.current) penNibCursorRef.current.style.opacity = '0'
+        className="pointer-events-none absolute"
+        style={{
+          left: tile.x,
+          top: tile.y,
+          width: tile.width,
+          height: tile.height
         }}
-        className={`absolute inset-0 h-full w-full ${
-          activeTool === 'eraser' ? 'cursor-none' : 'cursor-default'
-        }`}
       />
 
       {/* Always-Visible Precision Pen/Highlighter Nib Cursor (never disappears on Windows Ink / Huion!) */}

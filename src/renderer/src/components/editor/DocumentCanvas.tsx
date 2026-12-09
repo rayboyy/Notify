@@ -2,9 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useEditorStore, type ZoomAnchor, type ZoomMode } from '@renderer/stores/editorStore'
+import {
+  getDocScrollPosition,
+  saveDocScrollPosition,
+  useEditorStore,
+  type ZoomAnchor,
+  type ZoomMode
+} from '@renderer/stores/editorStore'
 import { useToolStore } from '@renderer/stores/toolStore'
-import { SPRING_SNAPPY, TRANSITION_VIEW } from '@renderer/lib/motion'
+import { EASE_OUT_EXPO, SPRING_SNAPPY, TRANSITION_VIEW } from '@renderer/lib/motion'
 import type { PageRef } from '@shared/schemas'
 import { getEffectivePageDimensions, VirtualPage } from './VirtualPage'
 
@@ -33,6 +39,7 @@ export function DocumentCanvas() {
   const layoutMode = useEditorStore((s) => s.layoutMode)
   const pdfFilter = useEditorStore((s) => s.pdfFilter)
   const panningLock = useEditorStore((s) => s.panningLock)
+  const minimalTopBar = useEditorStore((s) => s.minimalTopBar)
   const setCurrentPageIndex = useEditorStore((s) => s.setCurrentPageIndex)
   const jumpToPage = useEditorStore((s) => s.jumpToPage)
   const setZoom = useEditorStore((s) => s.setZoom)
@@ -99,13 +106,61 @@ export function DocumentCanvas() {
   const [editingPageNum, setEditingPageNum] = useState(false)
   const [pageInput, setPageInput] = useState('')
   const [spacePanning, setSpacePanning] = useState(false)
+  const prevMinimalTopBarRef = useRef(minimalTopBar)
+  const chromeTransitionUntilRef = useRef(0)
+  if (prevMinimalTopBarRef.current !== minimalTopBar) {
+    prevMinimalTopBarRef.current = minimalTopBar
+    // Suppress fit-page/fit-width auto-zoom & horizontal re-centering while Hide/Show animates
+    chromeTransitionUntilRef.current = performance.now() + 420
+  }
+  const lastCenteredWidthRef = useRef(1000)
+  const panMomentumRafRef = useRef<number | null>(null)
+  const smoothScrollRafRef = useRef<number | null>(null)
+  const wheelSmoothRef = useRef<{
+    active: boolean
+    rafId: number | null
+    targetTop: number
+    targetLeft: number
+    currentTop: number
+    currentLeft: number
+    lastTime: number
+  }>({
+    active: false,
+    rafId: null,
+    targetTop: 0,
+    targetLeft: 0,
+    currentTop: 0,
+    currentLeft: 0,
+    lastTime: 0
+  })
   const panDragRef = useRef<{
     pointerId: number
     x: number
     y: number
     scrollLeft: number
     scrollTop: number
+    lastX: number
+    lastY: number
+    lastTime: number
+    vx: number
+    vy: number
   } | null>(null)
+
+  const cancelPanMomentum = useCallback(() => {
+    if (panMomentumRafRef.current !== null) {
+      cancelAnimationFrame(panMomentumRafRef.current)
+      panMomentumRafRef.current = null
+    }
+    if (smoothScrollRafRef.current !== null) {
+      cancelAnimationFrame(smoothScrollRafRef.current)
+      smoothScrollRafRef.current = null
+    }
+    if (wheelSmoothRef.current.rafId !== null) {
+      cancelAnimationFrame(wheelSmoothRef.current.rafId)
+      wheelSmoothRef.current.rafId = null
+    }
+    wheelSmoothRef.current.active = false
+  }, [])
 
   const pages = activeDoc?.manifest.pages ?? EMPTY_PAGES
   const pdfRelPath = activeDoc?.pdfRelPath ?? null
@@ -117,17 +172,28 @@ export function DocumentCanvas() {
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect
       if (rect && rect.width > 0 && rect.height > 0) {
-        setViewportSize({ width: rect.width, height: rect.height })
+        const nextW = Math.round(rect.width)
+        const nextH = Math.round(rect.height)
+        setViewportSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        )
       }
     })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
-  // Keep page horizontally centered on document open, layout/lock switch, or viewport resize
+  // Keep page horizontally centered on document open, layout/lock switch, or meaningful viewport resize
+  // (ignores tiny <20px scrollbar toggles, Hide/Show chrome animations & docs with restored scroll positions!)
   useEffect(() => {
     const el = scrollRef.current
     if (!el || zoomAnimRef.current.active) return
+    if (performance.now() < chromeTransitionUntilRef.current) return
+    if (activeDoc?.entry.id && getDocScrollPosition(activeDoc.entry.id)) return
+    const widthDelta = Math.abs(viewportSize.width - lastCenteredWidthRef.current)
+    const isWidthOnlyJitter = widthDelta > 0 && widthDelta < 20
+    if (isWidthOnlyJitter) return
+    lastCenteredWidthRef.current = viewportSize.width
     requestAnimationFrame(() => {
       if (el.scrollWidth > el.clientWidth) {
         el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) / 2)
@@ -140,6 +206,10 @@ export function DocumentCanvas() {
   // Auto-calculate zoom when Fit Width or Fit Page is active (including exact 2-page rectangular spreads!)
   useEffect(() => {
     if (!activeDoc || pages.length === 0 || zoomMode === 'custom') return
+    const isInitialDocFit = lastFitDocIdRef.current !== activeDoc.entry.id
+    // Never change zoom because the user clicked Hide/Show on the top bar!
+    if (!isInitialDocFit && performance.now() < chromeTransitionUntilRef.current) return
+
     const spreadLeft =
       layoutMode === 'spread' ? Math.floor(currentPageIndex / 2) * 2 : currentPageIndex
     const leftPage = pages[spreadLeft] ?? pages[0]
@@ -159,7 +229,6 @@ export function DocumentCanvas() {
 
     const padX = layoutMode === 'spread' ? 140 : 88
     const padY = 128
-    const isInitialDocFit = lastFitDocIdRef.current !== activeDoc.entry.id
     lastFitDocIdRef.current = activeDoc.entry.id
 
     if (zoomMode === 'fit-width') {
@@ -167,7 +236,7 @@ export function DocumentCanvas() {
       const computed = Math.min(2.4, Math.max(0.28, targetW / totalW))
       if (isInitialDocFit) {
         setZoom(computed, 'fit-width')
-      } else if (Math.abs(computed - committedZoomRef.current) > 0.005) {
+      } else if (Math.abs(computed - committedZoomRef.current) > 0.02) {
         requestSmoothZoom(computed, 'fit-width')
       }
     } else if (zoomMode === 'fit-page') {
@@ -176,7 +245,7 @@ export function DocumentCanvas() {
       const computed = Math.min(2.4, Math.max(0.28, Math.min(targetW / totalW, targetH / maxH)))
       if (isInitialDocFit) {
         setZoom(computed, 'fit-page')
-      } else if (Math.abs(computed - committedZoomRef.current) > 0.005) {
+      } else if (Math.abs(computed - committedZoomRef.current) > 0.02) {
         requestSmoothZoom(computed, 'fit-page')
       }
     }
@@ -186,6 +255,7 @@ export function DocumentCanvas() {
   const virtualizer = useVirtualizer({
     count: layoutMode === 'vertical' ? pages.length : 0,
     getScrollElement: () => scrollRef.current,
+    getItemKey: (index) => pages[index]?.id ?? index,
     estimateSize: (index) => {
       const p = pages[index]
       if (!p) return 900
@@ -203,7 +273,7 @@ export function DocumentCanvas() {
       for (let i = from; i <= to; i++) set.add(i)
       return Array.from(set).sort((a, b) => a - b)
     },
-    overscan: 2
+    overscan: 3
   })
 
   // Helper: exact deterministic vertical layout width for any zoom level
@@ -214,22 +284,24 @@ export function DocumentCanvas() {
         return Math.max(max, Math.round(eff.width * z))
       }, 0)
       return panningLock
-        ? Math.max(viewportSize.width, maxW + 48)
+        ? Math.max(viewportSize.width, maxW + 96)
         : Math.max(viewportSize.width + 360, 1200, maxW + 160)
     },
     [pages, panningLock, viewportSize.width]
   )
 
-  // Exact deterministic total vertical height at the current zoom (available on render 1, never stale!)
-  const totalVerticalHeight = useMemo(() => {
-    if (layoutMode !== 'vertical') return 0
+  // Exact deterministic per-page Y offsets & total vertical height at current zoom (available on render 1, never stale!)
+  const { pageOffsets, totalVerticalHeight } = useMemo(() => {
+    if (layoutMode !== 'vertical') return { pageOffsets: [] as number[], totalVerticalHeight: 0 }
     const gap = pageGapAtZoom(zoom)
+    const offsets = new Array<number>(pages.length)
     let total = 0
     for (let i = 0; i < pages.length; i++) {
+      offsets[i] = total
       const eff = getEffectivePageDimensions(pages[i])
       total += Math.round(eff.height * zoom) + gap
     }
-    return total
+    return { pageOffsets: offsets, totalVerticalHeight: total }
   }, [layoutMode, pages, zoom])
 
   // Re-measure virtualizer and restore exact scroll anchor synchronously before paint (never loses page on deep zoom!)
@@ -320,17 +392,19 @@ export function DocumentCanvas() {
       zoomContentRef.current.style.removeProperty('--zoom-inv-scale')
     }
     return () => {
+      cancelPanMomentum()
       if (zoomAnimRef.current.rafId !== null) {
         cancelAnimationFrame(zoomAnimRef.current.rafId)
         zoomAnimRef.current.rafId = null
       }
       zoomAnimRef.current.active = false
     }
-  }, [activeDoc?.entry.id])
+  }, [activeDoc?.entry.id, cancelPanMomentum])
 
   // Silky 120fps GPU-composited smooth zoom engine locked strictly in-place (zero left/right or up/down drift)
   const startSmoothZoom = useCallback(
     (nextTarget: number, mode: ZoomMode, _anchor?: ZoomAnchor) => {
+      cancelPanMomentum()
       const el = scrollRef.current
       const content = zoomContentRef.current
       if (!el || !content) {
@@ -376,11 +450,12 @@ export function DocumentCanvas() {
         const dt = Math.min(0.05, Math.max(0.001, (now - anim.lastTime) / 1000))
         anim.lastTime = now
 
-        // Exponential critically-damped easing: instant response + silky deceleration (~190ms settle)
-        const alpha = 1 - Math.exp(-16 * dt)
+        // Crisp critically-damped exponential easing: snappy response + silky deceleration (~155ms settle at any zoom)
+        const alpha = 1 - Math.exp(-19 * dt)
         anim.currentZoom += (anim.targetZoom - anim.currentZoom) * alpha
 
-        const settled = Math.abs(anim.targetZoom - anim.currentZoom) < 0.0025
+        const settleThreshold = 0.0025 * Math.max(1, anim.targetZoom)
+        const settled = Math.abs(anim.targetZoom - anim.currentZoom) < settleThreshold
         if (settled) {
           anim.currentZoom = anim.targetZoom
         }
@@ -474,7 +549,7 @@ export function DocumentCanvas() {
         anim.rafId = requestAnimationFrame(step)
       }
     },
-    [setVisualZoom, setZoom]
+    [cancelPanMomentum, setVisualZoom, setZoom]
   )
 
   // Trigger smooth GPU zoom whenever any toolbar button, shortcut, or wheel requests a zoom
@@ -483,49 +558,208 @@ export function DocumentCanvas() {
     startSmoothZoom(zoomRequest.target, zoomRequest.mode, zoomRequest.anchor)
   }, [zoomRequest, startSmoothZoom])
 
-  // Native non-passive wheel listener for buttery Ctrl+Wheel & Trackpad Pinch-to-Zoom anchored to cursor
+  // Native non-passive wheel listener:
+  // 1) Ctrl+Wheel / Trackpad Pinch -> 120fps GPU-composited smooth zoom
+  // 2) Mouse Wheel -> buttery critically-damped inertial smooth scroll (Lenis / Samsung Notes feel!)
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
+      if (e.ctrlKey || e.metaKey) {
+        cancelPanMomentum()
+        e.preventDefault()
+        const store = useEditorStore.getState()
+        if (store.zoomLock) return
+        const rawDelta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
+        const clampedDelta = Math.max(-140, Math.min(140, rawDelta))
+        const sensitivity = Math.abs(rawDelta) < 40 ? 0.0085 : 0.0022
+        const factor = Math.exp(-clampedDelta * sensitivity)
+        const baseTarget = zoomAnimRef.current.active ? zoomAnimRef.current.targetZoom : store.targetZoom
+        const nextTarget = Math.min(5, Math.max(0.25, Math.round(baseTarget * factor * 1000) / 1000))
+        store.requestSmoothZoom(nextTarget, 'custom')
+        return
+      }
+
+      // Cancel pan/jump animations on any manual wheel input
+      if (panMomentumRafRef.current !== null) {
+        cancelAnimationFrame(panMomentumRafRef.current)
+        panMomentumRafRef.current = null
+      }
+      if (smoothScrollRafRef.current !== null) {
+        cancelAnimationFrame(smoothScrollRafRef.current)
+        smoothScrollRafRef.current = null
+      }
+
+      // Detect discrete mouse-wheel notches vs precision Windows trackpad gestures
+      const absY = Math.abs(e.deltaY)
+      const absX = Math.abs(e.deltaX)
+      const isDiscreteWheel =
+        e.deltaMode !== 0 ||
+        absY >= 48 ||
+        absX >= 48 ||
+        (Number.isInteger(e.deltaY) && absY > 0 && absY % 50 === 0)
+
+      if (!isDiscreteWheel) {
+        // Precision trackpad already has native OS 1:1 momentum — don't double-smooth it!
+        if (wheelSmoothRef.current.rafId !== null) {
+          cancelAnimationFrame(wheelSmoothRef.current.rafId)
+          wheelSmoothRef.current.rafId = null
+        }
+        wheelSmoothRef.current.active = false
+        return
+      }
+
       e.preventDefault()
       const store = useEditorStore.getState()
-      if (store.zoomLock) return
-      const rawDelta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
-      const clampedDelta = Math.max(-140, Math.min(140, rawDelta))
-      const sensitivity = Math.abs(rawDelta) < 40 ? 0.0085 : 0.0022
-      const factor = Math.exp(-clampedDelta * sensitivity)
-      const baseTarget = zoomAnimRef.current.active ? zoomAnimRef.current.targetZoom : store.targetZoom
-      const nextTarget = Math.min(5, Math.max(0.25, Math.round(baseTarget * factor * 1000) / 1000))
-      store.requestSmoothZoom(nextTarget, 'custom')
+      const unitScale = e.deltaMode === 1 ? 38 : e.deltaMode === 2 ? el.clientHeight * 0.85 : 1.18
+      let dx = e.deltaX * unitScale
+      let dy = e.deltaY * unitScale
+      if (e.shiftKey && dx === 0 && dy !== 0) {
+        dx = dy
+        dy = 0
+      }
+      if (store.panningLock) dx = 0
+
+      const ws = wheelSmoothRef.current
+      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
+      const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+
+      if (!ws.active) {
+        ws.active = true
+        ws.currentTop = el.scrollTop
+        ws.currentLeft = el.scrollLeft
+        ws.targetTop = el.scrollTop
+        ws.targetLeft = el.scrollLeft
+        ws.lastTime = performance.now()
+      }
+
+      ws.targetTop = Math.max(0, Math.min(maxTop, ws.targetTop + dy))
+      ws.targetLeft = Math.max(0, Math.min(maxLeft, ws.targetLeft + dx))
+
+      const stepScroll = (now: number) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - ws.lastTime) / 1000))
+        ws.lastTime = now
+
+        // Buttery critically-damped exponential ease-out (instant response + feather-soft glide)
+        const alpha = 1 - Math.exp(-12.5 * dt)
+        ws.currentTop += (ws.targetTop - ws.currentTop) * alpha
+        ws.currentLeft += (ws.targetLeft - ws.currentLeft) * alpha
+
+        const remY = Math.abs(ws.targetTop - ws.currentTop)
+        const remX = Math.abs(ws.targetLeft - ws.currentLeft)
+
+        if (remY < 0.4 && remX < 0.4) {
+          el.scrollTop = ws.targetTop
+          if (!useEditorStore.getState().panningLock) {
+            el.scrollLeft = ws.targetLeft
+          }
+          ws.active = false
+          ws.rafId = null
+          return
+        }
+
+        el.scrollTop = ws.currentTop
+        if (!useEditorStore.getState().panningLock) {
+          el.scrollLeft = ws.currentLeft
+        }
+        ws.rafId = requestAnimationFrame(stepScroll)
+      }
+
+      if (ws.rafId === null) {
+        ws.lastTime = performance.now()
+        ws.rafId = requestAnimationFrame(stepScroll)
+      }
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
+  }, [activeDoc?.entry.id, cancelPanMomentum])
+
+  // Restore exact pixel scroll position synchronously BEFORE first paint when switching between open notes
+  useLayoutEffect(() => {
+    const docId = activeDoc?.entry.id
+    const el = scrollRef.current
+    if (!docId || !el) return
+    const saved = getDocScrollPosition(docId)
+    if (saved) {
+      el.scrollTop = saved.scrollTop
+      el.scrollLeft = saved.scrollLeft
+      if (layoutMode === 'vertical') {
+        virtualizer.measure()
+      }
+    }
+    return () => {
+      if (el) {
+        saveDocScrollPosition(docId, el.scrollTop, el.scrollLeft)
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDoc?.entry.id])
 
-  // Handle programmatic Jump-to-Page requests
-  useEffect(() => {
-    if (!scrollToPageRequest) return
-    if (layoutMode === 'vertical') {
-      virtualizer.scrollToIndex(scrollToPageRequest.index, { align: 'start' })
-    }
-  }, [layoutMode, scrollToPageRequest, virtualizer])
+  const lastHandledScrollNonceRef = useRef<number | null>(null)
 
-  // Track visible page index during vertical scroll
+  // Handle programmatic Jump-to-Page requests (instant for doc load, silky interruptible ease-out glide for duplicate/insert!)
+  useLayoutEffect(() => {
+    if (!scrollToPageRequest) return
+    if (lastHandledScrollNonceRef.current === scrollToPageRequest.nonce) return
+    lastHandledScrollNonceRef.current = scrollToPageRequest.nonce
+    if (layoutMode === 'vertical') {
+      const el = scrollRef.current
+      const targetOffset = pageOffsets[scrollToPageRequest.index]
+      if (el && typeof targetOffset === 'number') {
+        virtualizer.measure()
+        const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
+        const clampedTarget = Math.min(maxTop, Math.max(0, targetOffset))
+
+        if (scrollToPageRequest.behavior === 'smooth') {
+          cancelPanMomentum()
+          const startTop = el.scrollTop
+          const delta = clampedTarget - startTop
+          if (Math.abs(delta) < 2) {
+            el.scrollTop = clampedTarget
+            return
+          }
+          // Silky quartic ease-out glide (380–540ms), immediately interruptible by user wheel/drag/zoom
+          const duration = Math.min(540, Math.max(380, 320 + Math.abs(delta) * 0.14))
+          const startTime = performance.now()
+          const animateScroll = (now: number) => {
+            const t = Math.min(1, (now - startTime) / duration)
+            const eased = 1 - Math.pow(1 - t, 4)
+            el.scrollTop = startTop + delta * eased
+            if (t < 1) {
+              smoothScrollRafRef.current = requestAnimationFrame(animateScroll)
+            } else {
+              smoothScrollRafRef.current = null
+            }
+          }
+          smoothScrollRafRef.current = requestAnimationFrame(animateScroll)
+        } else {
+          cancelPanMomentum()
+          el.scrollTop = clampedTarget
+        }
+      } else {
+        virtualizer.scrollToIndex(scrollToPageRequest.index, { align: 'start' })
+      }
+    }
+  }, [cancelPanMomentum, layoutMode, pageOffsets, scrollToPageRequest, virtualizer])
+
+  // Track visible page index during vertical scroll & remember exact scroll position for instant tab switching
   const handleScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (el && activeDoc?.entry.id && !zoomAnimRef.current.active && pendingCommitAnchorRef.current === null) {
+      saveDocScrollPosition(activeDoc.entry.id, el.scrollTop, el.scrollLeft)
+    }
     if (layoutMode !== 'vertical') return
-    if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null) return
+    if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null || smoothScrollRafRef.current !== null) return
     const items = virtualizer.getVirtualItems()
     if (items.length === 0) return
-    const scrollTop = scrollRef.current?.scrollTop ?? 0
+    const scrollTop = el?.scrollTop ?? 0
     const viewMid = scrollTop + viewportSize.height * 0.35
     const activeItem =
       items.find((it) => it.start <= viewMid && it.end >= viewMid) ?? items[0]
     if (activeItem) {
       setCurrentPageIndex(activeItem.index)
     }
-  }, [layoutMode, setCurrentPageIndex, viewportSize.height, virtualizer])
+  }, [activeDoc?.entry.id, layoutMode, setCurrentPageIndex, viewportSize.height, virtualizer])
 
   // Keyboard navigation + Ctrl+Wheel Zoom + Space Panning
   useEffect(() => {
@@ -572,6 +806,7 @@ export function DocumentCanvas() {
   }, [currentPageIndex, jumpToPage, layoutMode, requestSmoothZoom, zoomBy])
 
   const handlePanPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    cancelPanMomentum()
     const wantsPan =
       e.button === 1 || (e.button === 0 && (spacePanning || activeTool === 'pan'))
     if (!wantsPan) return
@@ -579,12 +814,18 @@ export function DocumentCanvas() {
     const el = scrollRef.current
     if (!el) return
     el.setPointerCapture(e.pointerId)
+    const now = performance.now()
     panDragRef.current = {
       pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
       scrollLeft: el.scrollLeft,
-      scrollTop: el.scrollTop
+      scrollTop: el.scrollTop,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastTime: now,
+      vx: 0,
+      vy: 0
     }
   }
 
@@ -592,6 +833,17 @@ export function DocumentCanvas() {
     const drag = panDragRef.current
     const el = scrollRef.current
     if (!drag || drag.pointerId !== e.pointerId || !el) return
+    const now = performance.now()
+    const dt = Math.max(0.001, (now - drag.lastTime) / 1000)
+    const instVx = -(e.clientX - drag.lastX) / dt
+    const instVy = -(e.clientY - drag.lastY) / dt
+    // Low-pass filter velocity for silky, jitter-free inertial release
+    drag.vx = drag.vx * 0.45 + instVx * 0.55
+    drag.vy = drag.vy * 0.45 + instVy * 0.55
+    drag.lastX = e.clientX
+    drag.lastY = e.clientY
+    drag.lastTime = now
+
     if (!panningLock) {
       el.scrollLeft = drag.scrollLeft - (e.clientX - drag.x)
     }
@@ -607,6 +859,35 @@ export function DocumentCanvas() {
     } catch {
       // Ignore if already released
     }
+
+    // Smooth inertial momentum glide if released while moving (skipped if user paused before lifting)
+    const el = scrollRef.current
+    const staleMs = performance.now() - drag.lastTime
+    if (!el || staleMs > 60) return
+    let vx = panningLock ? 0 : drag.vx
+    let vy = drag.vy
+    if (Math.hypot(vx, vy) < 45) return
+
+    let lastTime = performance.now()
+    const glide = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000))
+      lastTime = now
+      const decay = Math.exp(-10.5 * dt)
+      vx *= decay
+      vy *= decay
+      if (!panningLock && Math.abs(vx) > 0.5) {
+        el.scrollLeft += vx * dt
+      }
+      if (Math.abs(vy) > 0.5) {
+        el.scrollTop += vy * dt
+      }
+      if (Math.hypot(vx, vy) > 10) {
+        panMomentumRafRef.current = requestAnimationFrame(glide)
+      } else {
+        panMomentumRafRef.current = null
+      }
+    }
+    panMomentumRafRef.current = requestAnimationFrame(glide)
   }
 
   const handlePageJumpSubmit = (e: React.FormEvent) => {
@@ -644,9 +925,9 @@ export function DocumentCanvas() {
       >
         <motion.div
           key={activeDoc.entry.id}
-          initial={{ opacity: 0.72 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0, y: 5 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
           className="min-h-full"
         >
         <div
@@ -665,6 +946,7 @@ export function DocumentCanvas() {
             {virtualizer.getVirtualItems().map((vRow) => {
               const page = pages[vRow.index]
               if (!page) return null
+              const rowY = (pageOffsets[vRow.index] ?? vRow.start) + topClearance
               return (
                 <div
                   key={page.id}
@@ -673,7 +955,7 @@ export function DocumentCanvas() {
                     top: 0,
                     left: 0,
                     width: '100%',
-                    transform: `translateY(${vRow.start + topClearance}px)`
+                    transform: `translateY(${rowY}px)`
                   }}
                   className="flex justify-center px-12"
                 >

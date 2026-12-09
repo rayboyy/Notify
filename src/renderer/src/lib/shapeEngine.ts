@@ -230,9 +230,13 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
     ctx.setLineDash([shape.strokeWidth * 0.4, shape.strokeWidth * 2.2])
   }
 
-  const hasFill = shape.fillColor && shape.fillColor !== 'transparent'
+  const hasStroke = Boolean(shape.strokeColor && shape.strokeColor !== 'transparent')
+  const hasFill = Boolean(shape.fillColor && shape.fillColor !== 'transparent')
   if (hasFill) {
     ctx.fillStyle = shape.fillColor
+  }
+  const strokeIfVisible = () => {
+    if (hasStroke) ctx.stroke()
   }
 
   const x = Math.min(shape.x, shape.x + shape.w)
@@ -292,7 +296,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.beginPath()
       ctx.rect(x, y, w, h)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -301,7 +305,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.beginPath()
       ctx.roundRect(x, y, w, h, r)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -309,7 +313,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.beginPath()
       ctx.ellipse(cx, cy, Math.max(1, w / 2), Math.max(1, h / 2), 0, 0, Math.PI * 2)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -320,7 +324,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.lineTo(x, y + h)
       ctx.closePath()
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -331,7 +335,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.lineTo(x, y + h)
       ctx.closePath()
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -343,28 +347,28 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.lineTo(x, cy)
       ctx.closePath()
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
     case 'pentagon': {
       traceRegularPolygon(ctx, cx, cy, w / 2, h / 2, 5)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
     case 'hexagon': {
       traceRegularPolygon(ctx, cx, cy, w / 2, h / 2, 6, -Math.PI / 6)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
     case 'octagon': {
       traceRegularPolygon(ctx, cx, cy, w / 2, h / 2, 8, Math.PI / 8)
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -381,7 +385,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       }
       ctx.closePath()
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 
@@ -404,7 +408,7 @@ export function drawShapeOnContext(ctx: CanvasRenderingContext2D, shape: Shape):
       ctx.quadraticCurveTo(x, y, x + r, y)
       ctx.closePath()
       if (hasFill) ctx.fill()
-      ctx.stroke()
+      strokeIfVisible()
       break
     }
 

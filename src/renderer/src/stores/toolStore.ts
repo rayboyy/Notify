@@ -69,7 +69,9 @@ interface ToolState {
   // Shape & Line config
   shapeType: Shape['shapeType']
   shapeStrokeWidth: number
+  shapeBorderEnabled: boolean
   shapeFillEnabled: boolean
+  shapeFillColor: string
   shapeFillOpacity: number
   shapeDash: 'solid' | 'dashed' | 'dotted'
 
@@ -86,8 +88,9 @@ interface ToolState {
   laserMode: 'comet' | 'dot' | 'halo'
   laserColor: string
 
-  // Unlimited pinned color swatches
+  // Unlimited pinned color swatches + custom spectrum palette colors
   colorSwatches: string[]
+  customPaletteColors: string[]
   activeColor: string
 
   // Ergonomics
@@ -127,7 +130,13 @@ interface ToolState {
     patch: Partial<
       Pick<
         ToolState,
-        'shapeType' | 'shapeStrokeWidth' | 'shapeFillEnabled' | 'shapeFillOpacity' | 'shapeDash'
+        | 'shapeType'
+        | 'shapeStrokeWidth'
+        | 'shapeBorderEnabled'
+        | 'shapeFillEnabled'
+        | 'shapeFillColor'
+        | 'shapeFillOpacity'
+        | 'shapeDash'
       >
     >
   ) => void
@@ -144,6 +153,9 @@ interface ToolState {
   addColorSwatch: (hex: string) => void
   replaceColorSwatch: (index: number, hex: string) => void
   removeColorSwatch: (hex: string) => void
+  addCustomPaletteColor: (hex: string) => number
+  updateCustomPaletteColor: (index: number, hex: string) => void
+  removeCustomPaletteColor: (index: number) => void
   toggleStylusOnly: () => void
   setToolbarDock: (dock: 'top' | 'bottom') => void
   toggleToolbarCollapsed: () => void
@@ -175,8 +187,10 @@ export const useToolStore = create<ToolState>((set, get) => ({
 
   shapeType: 'rect',
   shapeStrokeWidth: 2.5,
+  shapeBorderEnabled: true,
   shapeFillEnabled: false,
-  shapeFillOpacity: 0.16,
+  shapeFillColor: '#ef4444',
+  shapeFillOpacity: 0.25,
   shapeDash: 'solid',
 
   lassoMode: 'freehand',
@@ -217,6 +231,21 @@ export const useToolStore = create<ToolState>((set, get) => ({
       // ignore
     }
     return ['#18181b', '#ef4444', '#d946ef', '#3b82f6', '#10b981', '#f59e0b', '#f4f4f6']
+  })(),
+  customPaletteColors: (() => {
+    try {
+      const raw =
+        typeof localStorage !== 'undefined' ? localStorage.getItem('notify:custom-palette-colors') : null
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+          return parsed.slice(0, 18)
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return []
   })(),
   activeColor: '#ef4444',
 
@@ -317,6 +346,43 @@ export const useToolStore = create<ToolState>((set, get) => ({
     set({ colorSwatches: next })
     try {
       localStorage.setItem('notify:pinned-colors', JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  },
+
+  addCustomPaletteColor: (hex) => {
+    const current = get().customPaletteColors
+    const next = [...current, hex.toUpperCase()].slice(-18)
+    set({ customPaletteColors: next })
+    try {
+      localStorage.setItem('notify:custom-palette-colors', JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+    return next.length - 1
+  },
+
+  updateCustomPaletteColor: (index, hex) => {
+    const current = get().customPaletteColors
+    if (index < 0 || index >= current.length) return
+    const next = [...current]
+    next[index] = hex.toUpperCase()
+    set({ customPaletteColors: next })
+    try {
+      localStorage.setItem('notify:custom-palette-colors', JSON.stringify(next))
+    } catch {
+      // ignore
+    }
+  },
+
+  removeCustomPaletteColor: (index) => {
+    const current = get().customPaletteColors
+    if (index < 0 || index >= current.length) return
+    const next = current.filter((_, i) => i !== index)
+    set({ customPaletteColors: next })
+    try {
+      localStorage.setItem('notify:custom-palette-colors', JSON.stringify(next))
     } catch {
       // ignore
     }

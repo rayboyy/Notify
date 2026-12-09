@@ -50,14 +50,12 @@ function OutlineTree({
 }
 
 export function SideDrawer({ onOpenImportPages }: { onOpenImportPages?: () => void }) {
-  const {
-    activeDoc,
-    currentPageIndex,
-    sideDrawerTab,
-    outline,
-    setSideDrawer,
-    jumpToPage
-  } = useEditorStore()
+  const activeDoc = useEditorStore((s) => s.activeDoc)
+  const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
+  const sideDrawerTab = useEditorStore((s) => s.sideDrawerTab)
+  const outline = useEditorStore((s) => s.outline)
+  const setSideDrawer = useEditorStore((s) => s.setSideDrawer)
+  const jumpToPage = useEditorStore((s) => s.jumpToPage)
 
   const pagesListRef = useRef<HTMLDivElement | null>(null)
   const pages = activeDoc?.manifest.pages ?? []

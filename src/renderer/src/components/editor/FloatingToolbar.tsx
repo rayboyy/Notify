@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Compass,
   Eraser,
-  Hand,
   Highlighter,
   ImagePlus,
   Lasso,
@@ -39,12 +38,17 @@ import {
 import { useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { getCopiedImage } from '@renderer/components/objects/ObjectsLayer'
+import { EASE_OUT_EXPO } from '@renderer/lib/motion'
 import {
   CleanSwitch,
+  LaserToolIcon,
+  LassoToolIcon,
+  PanHandIcon,
   PenStyleGlyph,
   PrecisionSlider,
   ShapeIconSvg
 } from './StudioFlyoutControls'
+import { StudioColorPicker } from './StudioColorPicker'
 
 const SPECTRUM_SWATCHES = [
   '#111116', '#333338', '#6b6b72', '#a1a1aa', '#e4e4e7', '#ffffff',
@@ -60,42 +64,29 @@ const PEN_SIZE_PRESETS = [1.5, 2.5, 4, 6.5, 11]
 const ERASER_SIZE_PRESETS = [10, 18, 28, 40]
 const HL_SIZE_PRESETS = [12, 18, 26, 36]
 
-/** Custom presenter Laser Pointer wand + emitting beam icon (replaces generic Sparkles) */
-function LaserPointerIcon({
-  className = 'h-[18px] w-[18px]',
-  strokeWidth = 1.9
-}: {
-  className?: string
-  strokeWidth?: number
-}) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      {/* Angled presenter wand */}
-      <path d="M4.5 19.5 L13.5 10.5" />
-      <path d="M6.5 17.5 L11.5 12.5" strokeWidth={strokeWidth + 0.8} />
-      {/* Laser emitter dot */}
-      <circle cx="16.5" cy="7.5" r="2" fill="currentColor" stroke="none" />
-      {/* Focused laser rays */}
-      <line x1="16.5" y1="2.5" x2="16.5" y2="4.2" />
-      <line x1="21.5" y1="7.5" x2="19.8" y2="7.5" />
-      <line x1="20.1" y1="3.9" x2="18.9" y2="5.1" />
-      <line x1="20.1" y1="11.1" x2="18.9" y2="9.9" />
-    </svg>
-  )
-}
+const POPOVER_ENTER = {
+  duration: 0.2,
+  ease: EASE_OUT_EXPO
+} as const
+
+const POPOVER_EXIT = {
+  duration: 0.13,
+  ease: [0.4, 0, 1, 1] as const
+} as const
 
 const POPOVER_ANIM = {
-  duration: 0.14,
-  ease: [0.22, 1, 0.36, 1] as const
-}
+  duration: 0.16,
+  ease: EASE_OUT_EXPO
+} as const
+
+const SHAPE_PRESETS = [
+  { size: 1.5, dot: 7, label: 'Thin (1.5 pt)' },
+  { size: 3, dot: 10.5, label: 'Medium (3 pt)' },
+  { size: 6, dot: 14, label: 'Bold (6 pt)' }
+] as const
+
+const CHECKERBOARD_BG =
+  'repeating-conic-gradient(rgba(148,163,184,0.38) 0% 25%, rgba(255,255,255,0.9) 0% 50%) 50% / 8px 8px'
 
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '')
@@ -134,7 +125,10 @@ export function FloatingToolbar() {
     eraseShapes,
     shapeType,
     shapeStrokeWidth,
+    shapeBorderEnabled,
     shapeFillEnabled,
+    shapeFillColor,
+    shapeFillOpacity,
     shapeDash,
     lassoMode,
     lassoPen,
@@ -144,6 +138,7 @@ export function FloatingToolbar() {
     protractor,
     laserColor,
     colorSwatches,
+    customPaletteColors,
     activeColor,
     stylusOnly,
     toolbarDock,
@@ -161,6 +156,9 @@ export function FloatingToolbar() {
     addColorSwatch,
     replaceColorSwatch,
     removeColorSwatch,
+    addCustomPaletteColor,
+    updateCustomPaletteColor,
+    removeCustomPaletteColor,
     toggleStylusOnly,
     setToolbarDock
   } = useToolStore()
@@ -178,10 +176,16 @@ export function FloatingToolbar() {
   const currentPageIndex = useEditorStore((s) => s.currentPageIndex)
 
   const dockRef = useRef<HTMLDivElement | null>(null)
-  const [customHex, setCustomHex] = useState('#7c3aed')
-  const [showCustomInput, setShowCustomInput] = useState(false)
   // null = adding a new pinned swatch via '+'; number = editing/replacing that exact pinned slot!
   const [editingSwatchIdx, setEditingSwatchIdx] = useState<number | null>(null)
+  const [editingCustomIdx, setEditingCustomIdx] = useState<number | null>(null)
+  const [shapeColorTab, setShapeColorTab] = useState<'border' | 'fill'>('border')
+
+  useEffect(() => {
+    if (openFlyout !== 'color') {
+      setEditingCustomIdx(null)
+    }
+  }, [openFlyout])
   const [recording, setRecording] = useState(false)
   const [recordSec, setRecordSec] = useState(0)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -554,23 +558,6 @@ export function FloatingToolbar() {
         ? laserColor
         : activeColor
 
-  const handleEyeDropper = async () => {
-    if (!window.EyeDropper) {
-      toast.info('Eyedropper unavailable on this display driver')
-      return
-    }
-    try {
-      const picker = new window.EyeDropper()
-      const res = await picker.open()
-      if (res?.sRGBHex) {
-        addColorSwatch(res.sRGBHex)
-        toast.success(`Picked ${res.sRGBHex}`)
-      }
-    } catch {
-      // Cancelled
-    }
-  }
-
   const handleClearCurrentPage = (clearAll = false) => {
     const page = activeDoc?.manifest.pages[currentPageIndex]
     if (!page) return
@@ -608,8 +595,8 @@ export function FloatingToolbar() {
     { id: 'line', label: 'Line', shortcut: 'L', Icon: Minus },
     { id: 'shape', label: 'Shapes', shortcut: 'S', Icon: Shapes, hasMenu: true },
     { id: 'lasso', label: 'Select / Lasso', shortcut: 'A', Icon: Lasso, hasMenu: true },
-    { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: LaserPointerIcon as unknown as typeof PenTool },
-    { id: 'pan', label: 'Pan', shortcut: 'V', Icon: Hand }
+    { id: 'laser', label: 'Laser Pointer', shortcut: 'K', Icon: LaserToolIcon as unknown as typeof PenTool },
+    { id: 'pan', label: 'Pan', shortcut: 'V', Icon: PanHandIcon as unknown as typeof PenTool }
   ]
 
   const isBottom = toolbarDock === 'bottom'
@@ -667,7 +654,23 @@ export function FloatingToolbar() {
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.15 : 1.8} />
+                {id === 'shape' ? (
+                  <ShapeIconSvg
+                    shapeType={shapeType}
+                    dash={shapeDash}
+                    filled={shapeFillEnabled}
+                    fillOpacity={shapeFillOpacity}
+                    className="h-[18px] w-[18px]"
+                  />
+                ) : id === 'lasso' ? (
+                  <LassoToolIcon
+                    mode={lassoMode}
+                    className="h-[19px] w-[19px]"
+                    strokeWidth={active ? 2 : 1.75}
+                  />
+                ) : (
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.1 : 1.8} />
+                )}
                 {hasMenu && active && (
                   <span className="absolute bottom-[3px] h-[3px] w-3 rounded-full bg-current opacity-65" />
                 )}
@@ -678,11 +681,13 @@ export function FloatingToolbar() {
 
         <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        {/* Pinned Color Swatches Rack (Max 10 slots total: up to 9 + '+' slot which turns into the 10th color!) */}
+        {/* Pinned Color Swatches Rack (Rounded checkerboard-framed squares for Shapes; circles for Pen/HL) */}
         <div className="flex items-center gap-2 px-1">
           {colorSwatches.slice(0, MAX_PINNED_COLORS).map((hex, idx) => {
             const active = currentColor.toLowerCase() === hex.toLowerCase()
             const light = isLightHex(hex)
+            const isShapeMode = activeTool === 'shape'
+            const showFillTint = isShapeMode && active && shapeFillEnabled && shapeFillOpacity > 0
             return (
               <button
                 key={`${hex}-${idx}`}
@@ -695,7 +700,6 @@ export function FloatingToolbar() {
                       setEditingSwatchIdx(null)
                     } else {
                       setEditingSwatchIdx(idx)
-                      setCustomHex(hex)
                       setOpenFlyout('color')
                     }
                   } else {
@@ -712,25 +716,69 @@ export function FloatingToolbar() {
                 }}
                 title={
                   active
-                    ? `${hex} — Click again to change this pinned color (Right-click to unpin)`
+                    ? `${hex} — Click again for ${isShapeMode ? 'Border & Fill color' : 'pinned color'} (Right-click to unpin)`
                     : `${hex} — Click to use (Right-click to unpin)`
                 }
                 aria-label={`Pinned color ${idx + 1}: ${hex}`}
-                className={`relative flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-shadow ${
-                  active
-                    ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
-                    : 'hover:ring-2 hover:ring-[var(--border-strong)] hover:ring-offset-1 hover:ring-offset-[var(--bg-material)]'
-                }`}
+                className="relative flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center overflow-hidden transition-[border-radius,transform] duration-[240ms] ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.08]"
                 style={{
-                  backgroundColor: hex,
-                  boxShadow: light
-                    ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.28)'
-                    : 'inset 0 0 0 1px rgba(255, 255, 255, 0.16)'
+                  borderRadius: isShapeMode ? '7px' : '9999px',
+                  boxShadow: isShapeMode
+                    ? '0 1px 2px rgba(0, 0, 0, 0.12)'
+                    : light
+                      ? '0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1px rgba(15, 23, 42, 0.24)'
+                      : '0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14)'
                 }}
               >
+                {/* Layer 1: Checkerboard Transparency Base (fades in smoothly for Shapes) */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 transition-opacity duration-[220ms] ease-out"
+                  style={{
+                    background: CHECKERBOARD_BG,
+                    opacity: isShapeMode ? 1 : 0
+                  }}
+                />
+                {/* Layer 2: Solid Swatch Fill (fades out smoothly when switching Pen -> Shapes) */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 transition-opacity duration-[220ms] ease-out"
+                  style={{
+                    backgroundColor: hex,
+                    opacity: isShapeMode ? 0 : 1
+                  }}
+                />
+                {/* Layer 3: Live Shape Interior Fill Tint */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 transition-opacity duration-[200ms] ease-out"
+                  style={{
+                    backgroundColor: shapeFillColor || hex,
+                    opacity: showFillTint ? shapeFillOpacity : 0
+                  }}
+                />
+                {/* Layer 4: Crisp Shape Border Frame (inset box-shadow = zero border-width layout shift!) */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 transition-[opacity,border-radius] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
+                  style={{
+                    borderRadius: isShapeMode ? '7px' : '9999px',
+                    opacity: isShapeMode ? 1 : 0,
+                    boxShadow:
+                      active && !shapeBorderEnabled
+                        ? 'inset 0 0 0 1.75px rgba(148, 163, 184, 0.7)'
+                        : `inset 0 0 0 2.5px ${hex}`
+                  }}
+                />
                 {active && (
                   <ChevronDown
-                    className={`h-3.5 w-3.5 ${light ? 'text-neutral-900' : 'text-white'}`}
+                    className={`relative z-10 h-3.5 w-3.5 transition-colors duration-150 ${
+                      isShapeMode
+                        ? 'text-neutral-900 drop-shadow-[0_0_2px_rgba(255,255,255,0.95)]'
+                        : light
+                          ? 'text-neutral-900'
+                          : 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]'
+                    }`}
                     strokeWidth={2.75}
                   />
                 )}
@@ -1149,79 +1197,205 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
-          {/* 16 GEOMETRIC SHAPES 4x4 ICON FLYOUT */}
-          {openFlyout === 'shape' && (
+          {/* SLEEK MINIMALIST STUDIO SHAPE SELECTOR FLYOUT (Pure GPU translate3d pills = ZERO open/close jitter!) */}
+          {openFlyout === 'shape' && (() => {
+            const presetIdx = SHAPE_PRESETS.findIndex((p) => Math.abs(shapeStrokeWidth - p.size) < 0.75)
+            const activeShapeIdx = Math.max(0, SHAPE_LIST.findIndex((s) => s.id === shapeType))
+            const shapeCol = activeShapeIdx % 4
+            const shapeRow = Math.floor(activeShapeIdx / 4)
+            const dashIdx = shapeDash === 'solid' ? 0 : shapeDash === 'dashed' ? 1 : 2
+
+            return (
             <motion.div
               key="dock-shape"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
-              className={`notify-material absolute left-28 ${popPos} z-50 w-[336px] cursor-default rounded-2xl p-4`}
+              initial={{ opacity: 0, y: isBottom ? 8 : -8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 5 : -5, scale: 0.98, transition: POPOVER_EXIT }}
+              style={{ transformOrigin: isBottom ? 'bottom center' : 'top center' }}
+              className={`notify-material absolute left-28 ${popPos} z-50 w-[264px] cursor-default rounded-2xl p-3.5`}
             >
-              <div className="grid grid-cols-4 gap-1.5">
-                {SHAPE_LIST.map((sh) => {
-                  const active = shapeType === sh.id
-                  return (
-                    <button
-                      key={sh.id}
-                      type="button"
-                      title={sh.label}
-                      onClick={() => setShapeConfig({ shapeType: sh.id })}
-                      className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2.5 transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <ShapeIconSvg shapeType={sh.id} />
-                      <span className="w-full truncate text-center text-[10px] font-medium text-[var(--text-primary)]">
-                        {sh.label
-                          .replace(' / Oval', '')
-                          .replace('Right Triangle', 'Right △')
-                          .replace('Rounded Rect', 'Round')
-                          .replace('Double Arrow', '2-Way')
-                          .replace('Curved Arrow', 'Curved')}
-                      </span>
-                    </button>
-                  )
-                })}
+              {/* Top: 3 Circular Stroke-Width Presets with Pure GPU Sliding Pill */}
+              <div className="flex justify-center">
+                <div className="relative flex items-center gap-3">
+                  {presetIdx >= 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 top-0 h-10 w-10 rounded-full bg-[var(--accent)] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                      style={{ transform: `translate3d(${presetIdx * 52}px, 0, 0)` }}
+                    />
+                  )}
+                  {SHAPE_PRESETS.map((preset, idx) => {
+                    const active = idx === presetIdx
+                    return (
+                      <button
+                        key={preset.size}
+                        type="button"
+                        title={preset.label}
+                        aria-label={preset.label}
+                        onClick={() => setShapeConfig({ shapeStrokeWidth: preset.size })}
+                        className={`relative z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border transition-colors duration-150 ${
+                          active
+                            ? 'border-transparent text-[var(--accent-fg)]'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-canvas)]/70 text-[var(--text-primary)] hover:border-[var(--accent)]/60 hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <span
+                          className="rounded-full bg-current"
+                          style={{ width: preset.dot, height: preset.dot }}
+                        />
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
-              <div className="mt-4 space-y-3 border-t border-[var(--border-subtle)] pt-3">
-                <PrecisionSlider
-                  label="Stroke Width"
-                  valueLabel={`${shapeStrokeWidth} pt`}
-                  min={1}
-                  max={12}
-                  step={0.5}
-                  value={shapeStrokeWidth}
-                  onChange={(v) => setShapeConfig({ shapeStrokeWidth: v })}
-                />
-                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
-                  {(['solid', 'dashed', 'dotted'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setShapeConfig({ shapeDash: d })}
-                      className={`cursor-pointer rounded-lg py-1.5 text-[11.5px] font-semibold capitalize transition-colors ${
-                        shapeDash === d
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
+              {/* Compact Tactile Stroke-Width Slider */}
+              <div className="mt-3 flex items-center gap-2.5 px-1">
+                <div className="flex-1">
+                  <PrecisionSlider
+                    label="Stroke Width"
+                    min={1}
+                    max={12}
+                    step={0.5}
+                    value={shapeStrokeWidth}
+                    onChange={(v) => setShapeConfig({ shapeStrokeWidth: v })}
+                    compact
+                  />
                 </div>
-                <CleanSwitch
-                  label="Soft Interior Fill"
-                  checked={shapeFillEnabled}
-                  onChange={() => setShapeConfig({ shapeFillEnabled: !shapeFillEnabled })}
-                />
+                <span className="w-9 text-right text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                  {shapeStrokeWidth}pt
+                </span>
+              </div>
+
+              <div className="my-3 h-px bg-[var(--border-subtle)]" />
+
+              {/* Bottom Split: Compact Live-Dashed Shape Grid | Vertical Line-Style & Fill Rail */}
+              <div className="flex items-stretch gap-2.5">
+                <div className="relative grid w-[156px] shrink-0 grid-cols-4 gap-1">
+                  {/* Pure GPU Sliding Active Shape Pill (zero Framer layoutId projection wobble!) */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 top-0 h-9 w-9 rounded-xl bg-[var(--accent)] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                    style={{ transform: `translate3d(${shapeCol * 40}px, ${shapeRow * 40}px, 0)` }}
+                  />
+                  {SHAPE_LIST.map((sh) => {
+                    const active = shapeType === sh.id
+                    return (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        title={sh.label}
+                        aria-label={sh.label}
+                        onClick={() => setShapeConfig({ shapeType: sh.id })}
+                        className={`relative z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                          active
+                            ? 'text-[var(--accent-fg)]'
+                            : 'text-[var(--text-primary)]/80 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <ShapeIconSvg
+                          shapeType={sh.id}
+                          dash={shapeDash}
+                          filled={shapeFillEnabled}
+                          fillOpacity={shapeFillOpacity}
+                          className="h-[19px] w-[19px]"
+                        />
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <div className="my-1 w-px shrink-0 bg-[var(--border-subtle)]" />
+
+                {/* Right Vertical Rail: Solid / Dashed / Dotted + Soft Interior Fill */}
+                <div className="relative flex flex-col justify-between gap-1">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 top-0 h-9 w-10 rounded-xl bg-[var(--accent)] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                    style={{ transform: `translate3d(0, ${dashIdx * 40}px, 0)` }}
+                  />
+                  <button
+                    type="button"
+                    title="Solid Stroke"
+                    aria-label="Solid stroke"
+                    onClick={() => setShapeConfig({ shapeDash: 'solid' })}
+                    className={`relative z-10 flex h-9 w-10 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                      shapeDash === 'solid'
+                        ? 'text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 12" className="h-3 w-5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
+                      <line x1="3" y1="6" x2="21" y2="6" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Dashed Stroke"
+                    aria-label="Dashed stroke"
+                    onClick={() => setShapeConfig({ shapeDash: 'dashed' })}
+                    className={`relative z-10 flex h-9 w-10 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                      shapeDash === 'dashed'
+                        ? 'text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 12" className="h-3 w-5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
+                      <line x1="2.5" y1="6" x2="7" y2="6" />
+                      <line x1="10" y1="6" x2="14" y2="6" />
+                      <line x1="17" y1="6" x2="21.5" y2="6" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    title="Dotted Stroke"
+                    aria-label="Dotted stroke"
+                    onClick={() => setShapeConfig({ shapeDash: 'dotted' })}
+                    className={`relative z-10 flex h-9 w-10 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                      shapeDash === 'dotted'
+                        ? 'text-[var(--accent-fg)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 12" className="h-3 w-5" fill="currentColor">
+                      <circle cx="4" cy="6" r="1.4" />
+                      <circle cx="9.3" cy="6" r="1.4" />
+                      <circle cx="14.7" cy="6" r="1.4" />
+                      <circle cx="20" cy="6" r="1.4" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    title={shapeFillEnabled ? 'Soft Interior Fill: On' : 'Soft Interior Fill: Off'}
+                    aria-label="Toggle soft interior fill"
+                    aria-pressed={shapeFillEnabled}
+                    onClick={() => setShapeConfig({ shapeFillEnabled: !shapeFillEnabled })}
+                    className={`relative z-10 flex h-9 w-10 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                      shapeFillEnabled
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-inset ring-[var(--accent)]/45'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round">
+                      <rect
+                        x="5"
+                        y="5"
+                        width="14"
+                        height="14"
+                        rx="3"
+                        fill={shapeFillEnabled ? 'currentColor' : 'none'}
+                        fillOpacity={shapeFillEnabled ? Math.min(0.65, Math.max(0.18, shapeFillOpacity * 0.65)) : 0}
+                      />
+                    </svg>
+                  </button>
+                </div>
               </div>
             </motion.div>
-          )}
+            )
+          })()}
 
           {/* LASSO FLYOUT */}
           {openFlyout === 'lasso' && (
@@ -1378,40 +1552,248 @@ export function FloatingToolbar() {
             </motion.div>
           )}
 
-          {/* 6-COLUMN LARGE CIRCULAR COLOR PALETTE FLYOUT (Edit Pinned Slot OR Pin New Color) */}
-          {openFlyout === 'color' && (
+          {/* 6-COLUMN LARGE CIRCULAR COLOR PALETTE FLYOUT (Includes Border/Fill Studio Controls for Shapes!) */}
+          {openFlyout === 'color' && (() => {
+            const isShapeColor = activeTool === 'shape'
+            const isFillTab = isShapeColor && shapeColorTab === 'fill'
+            const activePaletteHex = isFillTab ? shapeFillColor || currentColor : currentColor
+            const applyColorLive = (hex: string) => {
+              if (isFillTab) {
+                setShapeConfig({
+                  shapeFillColor: hex,
+                  shapeFillEnabled: true,
+                  shapeFillOpacity: shapeFillOpacity > 0 ? shapeFillOpacity : 0.25
+                })
+              } else if (editingSwatchIdx !== null) {
+                replaceColorSwatch(editingSwatchIdx, hex)
+              } else {
+                const targetIdx = Math.min(colorSwatches.length, MAX_PINNED_COLORS - 1)
+                addColorSwatch(hex)
+                setEditingSwatchIdx(targetIdx)
+              }
+            }
+            const handlePickerEyeDropper = async () => {
+              if (!window.EyeDropper) {
+                toast.info('Eyedropper unavailable on this display driver')
+                return
+              }
+              try {
+                const picker = new window.EyeDropper()
+                const res = await picker.open()
+                if (res?.sRGBHex) {
+                  const picked = res.sRGBHex.toUpperCase()
+                  if (editingCustomIdx !== null) {
+                    updateCustomPaletteColor(editingCustomIdx, picked)
+                  }
+                  applyColorLive(picked)
+                  toast.success(`Picked ${picked}`)
+                }
+              } catch {
+                // Cancelled
+              }
+            }
+            return (
             <motion.div
               key="dock-color"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
-              className={`notify-material absolute right-6 ${popPos} z-50 w-[296px] cursor-default rounded-2xl p-4`}
+              initial={{ opacity: 0, y: isBottom ? 8 : -8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 5 : -5, scale: 0.98, transition: POPOVER_EXIT }}
+              style={{ transformOrigin: isBottom ? 'bottom right' : 'top right' }}
+              className={`notify-material absolute right-6 ${popPos} z-50 w-[304px] cursor-default rounded-2xl p-4`}
             >
-              <div className="mb-3 flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                <span>
-                  {editingSwatchIdx !== null
-                    ? `Change Pinned Color #${editingSwatchIdx + 1}`
-                    : 'Pin New Color to Dock'}
-                </span>
-                {editingSwatchIdx !== null && colorSwatches.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      removeColorSwatch(colorSwatches[editingSwatchIdx])
-                      setEditingSwatchIdx(null)
-                      setOpenFlyout(null)
+              <AnimatePresence mode="wait" initial={false}>
+              {editingCustomIdx !== null ? (
+                <motion.div
+                  key="dock-color-spectrum"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.14 }}
+                >
+                  <StudioColorPicker
+                    value={customPaletteColors[editingCustomIdx] ?? activePaletteHex}
+                    onChange={(hex) => {
+                      updateCustomPaletteColor(editingCustomIdx, hex)
+                      applyColorLive(hex)
                     }}
-                    className="cursor-pointer text-[11px] font-semibold text-rose-500 hover:underline"
-                  >
-                    Unpin
-                  </button>
-                )}
-              </div>
+                    onEyeDropper={() => void handlePickerEyeDropper()}
+                    onBack={() => setEditingCustomIdx(null)}
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="dock-color-grid"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.14 }}
+                >
+              {isShapeColor ? (
+                <div className="mb-3.5 flex items-center gap-2.5 border-b border-[var(--border-subtle)] pb-3">
+                  {/* Border / Fill Mode Tabs with Pure GPU Sliding Pill */}
+                  <div className="relative flex items-center gap-1">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 top-0 h-9 w-9 rounded-xl bg-[var(--accent)] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                      style={{ transform: `translate3d(${isFillTab ? 40 : 0}px, 0, 0)` }}
+                    />
+                    <button
+                      type="button"
+                      title="Shape Border Color"
+                      aria-label="Shape border color"
+                      onClick={() => setShapeColorTab('border')}
+                      className={`relative z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                        !isFillTab
+                          ? 'text-[var(--accent-fg)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinejoin="round">
+                        <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" />
+                      </svg>
+                    </button>
+
+                    <button
+                      type="button"
+                      title="Shape Fill Color & Opacity"
+                      aria-label="Shape fill color and opacity"
+                      onClick={() => setShapeColorTab('fill')}
+                      className={`relative z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
+                        isFillTab
+                          ? 'text-[var(--accent-fg)]'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <svg viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="currentColor">
+                        <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <span className="h-5 w-px shrink-0 bg-[var(--border-subtle)]" />
+
+                  {/* Right Control: Smooth crossfade between Border Toggle & 0–100% Fill Opacity Bar */}
+                  <div className="flex h-9 min-w-0 flex-1 items-center">
+                    <AnimatePresence mode="wait" initial={false}>
+                      {!isFillTab ? (
+                        <motion.div
+                          key="shape-hdr-border"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.12 }}
+                          className="flex w-full items-center justify-end gap-2.5"
+                        >
+                          <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                            Border
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={shapeBorderEnabled}
+                            aria-label="Toggle shape border"
+                            onClick={() => setShapeConfig({ shapeBorderEnabled: !shapeBorderEnabled })}
+                            className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full p-[2px] transition-colors duration-150 ${
+                              shapeBorderEnabled
+                                ? 'bg-[var(--accent)]'
+                                : 'bg-[var(--bg-elevated)] ring-1 ring-inset ring-[var(--border-strong)]'
+                            }`}
+                          >
+                            <span
+                              className={`h-[18px] w-[18px] rounded-full shadow-sm transition-transform duration-150 ${
+                                shapeBorderEnabled
+                                  ? 'translate-x-[18px] bg-[var(--accent-fg)]'
+                                  : 'translate-x-0 bg-white'
+                              }`}
+                            />
+                          </button>
+                        </motion.div>
+                      ) : (
+                        <motion.div
+                          key="shape-hdr-fill"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.12 }}
+                          className="flex w-full items-center gap-2"
+                        >
+                          {/* Checkerboard Opacity Icon */}
+                          <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" fill="currentColor">
+                            <rect x="0" y="0" width="3" height="3" />
+                            <rect x="6" y="0" width="3" height="3" opacity="0.7" />
+                            <rect x="12" y="0" width="3" height="3" opacity="0.35" />
+                            <rect x="3" y="3" width="3" height="3" />
+                            <rect x="9" y="3" width="3" height="3" opacity="0.55" />
+                            <rect x="0" y="6" width="3" height="3" />
+                            <rect x="6" y="6" width="3" height="3" opacity="0.7" />
+                            <rect x="12" y="6" width="3" height="3" opacity="0.35" />
+                            <rect x="3" y="9" width="3" height="3" />
+                            <rect x="9" y="9" width="3" height="3" opacity="0.55" />
+                            <rect x="0" y="12" width="3" height="3" />
+                            <rect x="6" y="12" width="3" height="3" opacity="0.7" />
+                            <rect x="12" y="12" width="3" height="3" opacity="0.35" />
+                          </svg>
+                          <div className="relative flex-1">
+                            {/* Subtle Precision Tick Marks above & below rail */}
+                            <div className="pointer-events-none absolute inset-x-1 top-0 flex justify-between opacity-35">
+                              {[0, 1, 2, 3, 4, 5].map((i) => (
+                                <span key={i} className="h-1 w-px bg-[var(--text-muted)]" />
+                              ))}
+                            </div>
+                            <div className="pointer-events-none absolute inset-x-1 bottom-0 flex justify-between opacity-35">
+                              {[0, 1, 2, 3, 4, 5].map((i) => (
+                                <span key={i} className="h-1 w-px bg-[var(--text-muted)]" />
+                              ))}
+                            </div>
+                            <PrecisionSlider
+                              label="Fill Opacity"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={shapeFillEnabled ? shapeFillOpacity : 0}
+                              onChange={(v) =>
+                                setShapeConfig({
+                                  shapeFillEnabled: v > 0,
+                                  shapeFillOpacity: v
+                                })
+                              }
+                              compact
+                            />
+                          </div>
+                          <span className="w-8 shrink-0 text-right text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                            {Math.round((shapeFillEnabled ? shapeFillOpacity : 0) * 100)}%
+                          </span>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+              ) : (
+                <div className="mb-3 flex items-center justify-between text-[11.5px] font-semibold text-[var(--text-secondary)]">
+                  <span>
+                    {editingSwatchIdx !== null
+                      ? `Change Pinned Color #${editingSwatchIdx + 1}`
+                      : 'Pin New Color to Dock'}
+                  </span>
+                  {editingSwatchIdx !== null && colorSwatches.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeColorSwatch(colorSwatches[editingSwatchIdx])
+                        setEditingSwatchIdx(null)
+                        setOpenFlyout(null)
+                      }}
+                      className="cursor-pointer text-[11px] font-semibold text-rose-500 hover:underline"
+                    >
+                      Unpin
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-6 gap-2.5">
                 {SPECTRUM_SWATCHES.map((hex) => {
-                  const selected = currentColor.toLowerCase() === hex.toLowerCase()
+                  const selected = activePaletteHex.toLowerCase() === hex.toLowerCase()
                   const light = isLightHex(hex)
                   return (
                     <button
@@ -1419,29 +1801,70 @@ export function FloatingToolbar() {
                       type="button"
                       title={hex}
                       onClick={() => {
-                        if (editingSwatchIdx !== null) {
+                        if (isFillTab) {
+                          setShapeConfig({
+                            shapeFillColor: hex,
+                            shapeFillEnabled: true,
+                            shapeFillOpacity: shapeFillOpacity > 0 ? shapeFillOpacity : 0.25
+                          })
+                        } else if (editingSwatchIdx !== null) {
                           replaceColorSwatch(editingSwatchIdx, hex)
+                          setEditingSwatchIdx(null)
+                          if (!isShapeColor) setOpenFlyout(null)
                         } else {
                           addColorSwatch(hex)
+                          setEditingSwatchIdx(null)
+                          if (!isShapeColor) setOpenFlyout(null)
                         }
-                        setEditingSwatchIdx(null)
-                        setOpenFlyout(null)
                       }}
-                      className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform hover:scale-110 ${
-                        selected
-                          ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-material)]'
-                          : ''
-                      }`}
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 ease-out hover:scale-110"
                       style={{
                         backgroundColor: hex,
                         boxShadow: light
-                          ? 'inset 0 0 0 1.25px rgba(15, 23, 42, 0.25)'
-                          : 'inset 0 0 0 1px rgba(255, 255, 255, 0.12)'
+                          ? '0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1.25px rgba(15, 23, 42, 0.24)'
+                          : '0 1px 2px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14)'
                       }}
                     >
                       {selected && (
                         <ChevronDown
-                          className={`h-4 w-4 ${light ? 'text-neutral-900' : 'text-white'}`}
+                          className={`h-4 w-4 ${light ? 'text-neutral-900' : 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]'}`}
+                          strokeWidth={2.75}
+                        />
+                      )}
+                    </button>
+                  )
+                })}
+
+                {customPaletteColors.map((hex, cIdx) => {
+                  const selected = activePaletteHex.toLowerCase() === hex.toLowerCase()
+                  const light = isLightHex(hex)
+                  return (
+                    <button
+                      key={`custom-${hex}-${cIdx}`}
+                      type="button"
+                      title={`${hex} — Click to use (Click again to edit, Right-click to remove)`}
+                      onClick={() => {
+                        if (selected) {
+                          setEditingCustomIdx(cIdx)
+                        } else {
+                          applyColorLive(hex)
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        removeCustomPaletteColor(cIdx)
+                      }}
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 ease-out hover:scale-110"
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: light
+                          ? '0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1.25px rgba(15, 23, 42, 0.24)'
+                          : '0 1px 2px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14)'
+                      }}
+                    >
+                      {selected && (
+                        <ChevronDown
+                          className={`h-4 w-4 ${light ? 'text-neutral-900' : 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]'}`}
                           strokeWidth={2.75}
                         />
                       )}
@@ -1451,79 +1874,60 @@ export function FloatingToolbar() {
 
                 <button
                   type="button"
-                  title="Custom Hex / Color Wheel"
-                  onClick={() => setShowCustomInput((v) => !v)}
+                  title="Add Custom Color"
+                  aria-label="Add custom color"
+                  onClick={() => {
+                    const seedHex = '#AFF5FF'
+                    const newIdx = addCustomPaletteColor(seedHex)
+                    applyColorLive(seedHex)
+                    setEditingCustomIdx(newIdx)
+                  }}
                   className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 border-dashed border-[var(--accent)] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.5} />
                 </button>
               </div>
 
-              {showCustomInput && (
-                <div className="mt-3 flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1.5">
-                  <label
-                    title="Open color wheel"
-                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-black/20"
-                    style={{
-                      backgroundColor: /^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#7c3aed'
-                    }}
-                  >
-                    <input
-                      type="color"
-                      value={/^#[0-9a-fA-F]{6}$/.test(customHex) ? customHex : '#7c3aed'}
-                      onChange={(e) => setCustomHex(e.target.value)}
-                      className="sr-only"
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    value={customHex}
-                    onChange={(e) => setCustomHex(e.target.value)}
-                    placeholder="#7c3aed"
-                    className="min-w-0 flex-1 bg-transparent px-1 text-[12.5px] font-semibold text-[var(--text-primary)] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (/^#[0-9a-fA-F]{6}$/.test(customHex)) {
-                        if (editingSwatchIdx !== null) {
-                          replaceColorSwatch(editingSwatchIdx, customHex)
-                        } else {
-                          addColorSwatch(customHex)
-                        }
-                        setShowCustomInput(false)
-                        setEditingSwatchIdx(null)
-                        setOpenFlyout(null)
-                      }
-                    }}
-                    className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--accent-fg)]"
-                  >
-                    {editingSwatchIdx !== null ? 'Replace' : 'Pin'}
-                  </button>
-                </div>
-              )}
-
               <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
                 <div className="flex items-center gap-3">
                   <span
                     className="h-8 w-8 rounded-full border border-[var(--border-strong)]"
-                    style={{ backgroundColor: currentColor }}
+                    style={{ backgroundColor: activePaletteHex }}
                   />
                   <button
                     type="button"
-                    onClick={() => void handleEyeDropper()}
+                    onClick={() => void handlePickerEyeDropper()}
                     title="Pick color from screen (Eyedropper)"
                     className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                   >
                     <Pipette className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                 </div>
-                <span className="text-[12px] font-semibold uppercase text-[var(--text-muted)] tabular-nums">
-                  {currentColor}
-                </span>
+                <div className="flex items-center gap-2.5">
+                  {isShapeColor && editingSwatchIdx !== null && colorSwatches.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeColorSwatch(colorSwatches[editingSwatchIdx])
+                        setEditingSwatchIdx(null)
+                        setOpenFlyout(null)
+                      }}
+                      className="cursor-pointer text-[11px] font-semibold text-rose-500 hover:underline"
+                    >
+                      Unpin
+                    </button>
+                  )}
+                  <span className="text-[12px] font-semibold uppercase text-[var(--text-muted)] tabular-nums">
+                    {activePaletteHex}
+                  </span>
+                </div>
               </div>
+                </motion.div>
+              )}
+              </AnimatePresence>
             </motion.div>
-          )}
+            )
+          })()}
         </AnimatePresence>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import type { PaperTemplate } from '@shared/schemas'
+import { getDesiredDpr, type PageTileRect } from './viewportCanvas'
 
 export const PAPER_COLOR_PRESETS = [
   { id: 'dark-studio', label: 'Dark Studio', hex: '#1b1b22' },
@@ -51,24 +52,36 @@ export function renderPaperTemplate(
   template: PaperTemplate,
   paperColor: string,
   customLineColor?: string,
-  lineSpacing = 28
+  lineSpacing = 28,
+  tile?: PageTileRect
 ): void {
-  const desiredDpr = Math.max(1.75, Math.min(window.devicePixelRatio || 1, 2.5))
   const cssW = Math.max(1, Math.round(widthPt * scale))
   const cssH = Math.max(1, Math.round(heightPt * scale))
-  const maxEdge = Math.max(cssW * desiredDpr, cssH * desiredDpr)
-  const dpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
 
-  canvas.width = Math.max(1, Math.round(cssW * dpr))
-  canvas.height = Math.max(1, Math.round(cssH * dpr))
-  canvas.style.width = `${cssW}px`
-  canvas.style.height = `${cssH}px`
+  if (tile) {
+    canvas.width = Math.max(1, tile.backingWidth)
+    canvas.height = Math.max(1, tile.backingHeight)
+  } else {
+    const desiredDpr = getDesiredDpr(1.75, 3)
+    const maxEdge = Math.max(cssW * desiredDpr, cssH * desiredDpr)
+    const dpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
+    canvas.width = Math.max(1, Math.round(cssW * dpr))
+    canvas.height = Math.max(1, Math.round(cssH * dpr))
+    canvas.style.width = `${cssW}px`
+    canvas.style.height = `${cssH}px`
+  }
 
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
   ctx.save()
-  ctx.scale(canvas.width / widthPt, canvas.height / heightPt)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  if (tile) {
+    ctx.translate(-tile.x * tile.dpr, -tile.y * tile.dpr)
+    ctx.scale((cssW * tile.dpr) / widthPt, (cssH * tile.dpr) / heightPt)
+  } else {
+    ctx.scale(canvas.width / widthPt, canvas.height / heightPt)
+  }
 
   // Paper base fill
   ctx.fillStyle = paperColor
