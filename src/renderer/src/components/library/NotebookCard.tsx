@@ -89,9 +89,14 @@ export function BookCoverGraphic({
 
   return (
     <div
-      className={`relative aspect-[0.74/1] overflow-hidden rounded-r-[10px] rounded-l-[4px] border border-white/10 shadow-[0_10px_22px_-6px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-1 ${className}`}
+      className={`relative aspect-[0.74/1] overflow-hidden rounded-r-[10px] rounded-l-[4px] border border-white/12 shadow-[0_8px_18px_-6px_rgba(0,0,0,0.42),0_2px_6px_-2px_rgba(0,0,0,0.2)] transition-[transform,box-shadow] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1.5 group-hover:scale-[1.025] group-hover:shadow-[0_18px_30px_-8px_rgba(0,0,0,0.44),0_6px_12px_-4px_rgba(0,0,0,0.22)] group-active:-translate-y-0.5 group-active:scale-[0.985] group-active:duration-100 ${className}`}
       style={bgStyle}
     >
+      {/* Subtle cover light-catch sheen on hover */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-br from-white/18 via-white/[0.03] to-transparent opacity-0 transition-opacity duration-[260ms] ease-out group-hover:opacity-100"
+      />
       {cover.mode === 'pdf-thumbnail' && thumbUrl ? (
         <img
           src={thumbUrl}
@@ -193,10 +198,10 @@ export function NotebookCard({
           onOpen()
         }
       }}
-      className={`group relative flex cursor-pointer flex-col items-center rounded-2xl border p-4 transition-colors ${
+      className={`group relative flex cursor-pointer flex-col items-center rounded-[20px] border p-4 transition-[background-color,border-color] duration-200 ease-out ${
         selected
           ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70'
-          : 'border-transparent bg-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
+          : 'border-transparent bg-transparent hover:bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)]'
       }`}
     >
       {/* Multi-select checkbox */}

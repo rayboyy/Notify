@@ -20,6 +20,9 @@ import { ACCENT_META, MATERIAL_META, THEME_META } from '@shared/settingsSchema'
 import type { UpdateState } from '@shared/types'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
+import { useTabsStore } from '@renderer/stores/tabsStore'
+import { clearEditorVaultCaches } from '@renderer/stores/editorStore'
+import { clearAnnotationVaultCaches, useAnnotationStore } from '@renderer/stores/annotationStore'
 import { useToolStore } from '@renderer/stores/toolStore'
 import { TRANSITION_MODAL } from '@renderer/lib/motion'
 import { NotifyLogo } from '@renderer/components/chrome/Titlebar'
@@ -67,11 +70,15 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
   const handleSwitchVault = async () => {
     const picked = await window.notifyAPI.vault.pickFolder()
     if (!picked) return
+    await useAnnotationStore.getState().flushAllDirty()
     const res = await window.notifyAPI.vault.initVault(picked)
     if (!res.ok) {
       toast.error(res.error ?? 'Could not switch vault')
       return
     }
+    useTabsStore.getState().clearTabs()
+    clearEditorVaultCaches()
+    clearAnnotationVaultCaches()
     await load()
     await goHome()
     await refresh()
@@ -461,45 +468,76 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                         studio. Zero database, zero cloud accounts, zero paywalls.
                       </p>
 
-                      {/* In-App Software Updates Card */}
-                      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="font-semibold text-[var(--text-primary)]">
-                              Software Updates
-                            </p>
-                            <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                              {updateState.status === 'checking' && 'Checking GitHub Releases for updates...'}
+                      {/* In-App Studio Software Update Card */}
+                      <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                                Software Updates
+                              </p>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                                  updateState.status === 'downloaded'
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : updateState.status === 'available' || updateState.status === 'downloading'
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                      : updateState.status === 'error'
+                                        ? 'bg-rose-500/15 text-rose-400'
+                                        : 'bg-[var(--bg-surface)] text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-subtle)]'
+                                }`}
+                              >
+                                {updateState.status === 'checking' && 'Checking'}
+                                {updateState.status === 'available' && `v${updateState.availableVersion} Available`}
+                                {updateState.status === 'downloading' && `Downloading ${updateState.progress}%`}
+                                {updateState.status === 'downloaded' && 'Ready to Apply'}
+                                {updateState.status === 'not-available' && 'Up to Date'}
+                                {updateState.status === 'error' && 'Error'}
+                                {updateState.status === 'idle' && `v${updateState.currentVersion}`}
+                              </span>
+                            </div>
+
+                            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                              {updateState.status === 'checking' &&
+                                'Checking for the latest Notify release...'}
                               {updateState.status === 'available' &&
-                                `Version v${updateState.availableVersion} is available to download.`}
+                                `v${updateState.currentVersion} → v${updateState.availableVersion} · Downloads & updates silently inside Notify.`}
                               {updateState.status === 'downloading' &&
-                                `Downloading v${updateState.availableVersion ?? ''}... ${updateState.progress}%`}
+                                `Downloading v${updateState.availableVersion ?? ''} silently in-app. Your notes stay untouched.`}
                               {updateState.status === 'downloaded' &&
-                                `Version v${updateState.availableVersion} is ready to install.`}
+                                `v${updateState.availableVersion} is downloaded. Restart to apply silently with no installer wizard.`}
                               {updateState.status === 'not-available' &&
-                                `You are on the latest version (v${updateState.currentVersion}).`}
+                                `You are running the latest version (v${updateState.currentVersion}).`}
                               {updateState.status === 'error' &&
-                                (updateState.error || 'Could not reach update server.')}
+                                (updateState.error || 'Could not reach the update server.')}
                               {updateState.status === 'idle' &&
-                                'Updates download and install directly inside Notify.'}
+                                'Silent in-app updates — no manual uninstall or setup wizard.'}
                             </p>
                           </div>
 
                           {updateState.status === 'downloaded' ? (
                             <button
                               type="button"
-                              onClick={() => void window.notifyAPI.updater.installUpdate()}
-                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                              onClick={() => {
+                                void useAnnotationStore
+                                  .getState()
+                                  .flushAllDirty()
+                                  .finally(() => {
+                                    void window.notifyAPI.updater.installUpdate()
+                                  })
+                              }}
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-[12px] font-semibold text-[var(--accent-fg)] shadow-xs transition-opacity hover:opacity-92"
                             >
-                              Restart &amp; Update
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+                              Restart &amp; Apply
                             </button>
                           ) : updateState.status === 'available' ? (
                             <button
                               type="button"
                               onClick={() => void window.notifyAPI.updater.downloadUpdate()}
-                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-[12px] font-semibold text-[var(--accent-fg)] shadow-xs transition-opacity hover:opacity-92"
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <Download className="h-3.5 w-3.5" strokeWidth={2} />
                               Download
                             </button>
                           ) : (
@@ -507,24 +545,46 @@ export function SettingsModal({ open, onClose, onOpenShortcuts }: SettingsModalP
                               type="button"
                               disabled={updateState.status === 'checking' || updateState.status === 'downloading'}
                               onClick={() => void handleCheckUpdates()}
-                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--bg-surface)] px-3 py-2 text-[12px] font-semibold text-[var(--text-primary)] shadow-xs ring-1 ring-inset ring-[var(--border-subtle)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
                             >
                               <RefreshCw
                                 className={`h-3.5 w-3.5 ${
                                   updateState.status === 'checking' ? 'animate-spin' : ''
                                 }`}
                               />
-                              {updateState.status === 'checking' ? 'Checking...' : 'Check for Updates'}
+                              {updateState.status === 'checking'
+                                ? 'Checking...'
+                                : updateState.status === 'downloading'
+                                  ? `${updateState.progress}%`
+                                  : 'Check for Updates'}
                             </button>
                           )}
                         </div>
 
-                        {updateState.status === 'downloading' && (
-                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-hover)]">
-                            <div
-                              className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
-                              style={{ width: `${Math.max(4, updateState.progress)}%` }}
-                            />
+                        {(updateState.status === 'downloading' || updateState.status === 'downloaded') && (
+                          <div className="mt-3 space-y-1.5">
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.2)] ring-1 ring-inset ring-[var(--border-subtle)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-out"
+                                style={{
+                                  width: `${
+                                    updateState.status === 'downloaded'
+                                      ? 100
+                                      : Math.max(4, updateState.progress)
+                                  }%`
+                                }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[10.5px] font-medium text-[var(--text-muted)] tabular-nums">
+                              <span>
+                                {updateState.status === 'downloaded'
+                                  ? 'Package verified & ready'
+                                  : 'Downloading update package...'}
+                              </span>
+                              <span>
+                                {updateState.status === 'downloaded' ? '100%' : `${updateState.progress}%`}
+                              </span>
+                            </div>
                           </div>
                         )}
                       </div>

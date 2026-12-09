@@ -62,7 +62,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               initial={{ opacity: 0, scale: 0.96, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-              className="notify-material max-h-[86vh] w-full max-w-[600px] overflow-hidden rounded-3xl shadow-2xl outline-none"
+              className="notify-material flex max-h-[86vh] w-full max-w-[600px] flex-col overflow-hidden rounded-3xl shadow-2xl outline-none"
             >
               {/* Clean Header */}
               <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4">
@@ -83,7 +83,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
               </div>
 
               {/* Clean 2-Column Scannable List */}
-              <div className="grid grid-cols-1 gap-6 overflow-y-auto px-6 py-5 sm:grid-cols-2">
+              <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-y-auto px-6 py-5 sm:grid-cols-2">
                 {SHORTCUT_GROUPS.map((group) => (
                   <div key={group.title}>
                     <h3 className="mb-2.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">

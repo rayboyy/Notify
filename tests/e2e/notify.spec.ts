@@ -9,8 +9,7 @@ test('Notify end-to-end flow: vault, folder, notebook, ink, KaTeX, precision too
   const vaultDir = join(tmp, 'Vault')
 
   const electronApp = await _electron.launch({
-    args: ['.'],
-    env: { ...process.env, APPDATA: appDataDir }
+    args: ['.', `--user-data-dir=${appDataDir}`]
   })
 
   try {
@@ -32,7 +31,7 @@ test('Notify end-to-end flow: vault, folder, notebook, ink, KaTeX, precision too
 
     await win.getByRole('button', { name: 'New', exact: true }).click()
     await win.getByRole('menuitem', { name: 'New Blank Notebook' }).click()
-    await win.getByPlaceholder('e.g. Electrochemistry Notes').fill('Mechanics')
+    await win.getByPlaceholder('Enter notebook title...').fill('Mechanics')
     await win.getByRole('button', { name: 'Create Notebook' }).click()
     await win.locator('text=Mechanics').first().click()
 
@@ -48,7 +47,7 @@ test('Notify end-to-end flow: vault, folder, notebook, ink, KaTeX, precision too
     }
 
     await win.getByLabel('More precision tools').click()
-    await win.getByRole('button', { name: /Math \/ Chemistry/ }).click()
+    await win.getByRole('button', { name: /Math & Chemistry/ }).click()
     await expect(win.locator('.katex').first()).toBeVisible()
 
     // 3. Open Settings & Shortcuts modals cleanly
@@ -57,7 +56,7 @@ test('Notify end-to-end flow: vault, folder, notebook, ink, KaTeX, precision too
     await win.getByLabel('Close settings').click()
 
     await win.getByLabel('Keyboard Shortcuts').click()
-    await expect(win.locator('text=Keyboard Shortcuts & Power Tips')).toBeVisible()
+    await expect(win.getByRole('heading', { name: 'Keyboard Shortcuts' })).toBeVisible()
     await win.getByLabel('Close shortcuts').click()
 
     expect(pageErrors).toEqual([])

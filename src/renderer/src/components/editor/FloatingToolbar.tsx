@@ -27,7 +27,6 @@ import {
   Undo2
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { PEN_PROFILES, type PenStyleId } from '@renderer/lib/inkEngine'
 import { SHAPE_LIST } from '@renderer/lib/shapeEngine'
 import {
   MAX_PINNED_COLORS,
@@ -43,8 +42,9 @@ import {
   CleanSwitch,
   LaserToolIcon,
   LassoToolIcon,
+  LiveStrokePreview,
   PanHandIcon,
-  PenStyleGlyph,
+  PenInstrumentTray,
   PrecisionSlider,
   ShapeIconSvg
 } from './StudioFlyoutControls'
@@ -65,18 +65,13 @@ const ERASER_SIZE_PRESETS = [10, 18, 28, 40]
 const HL_SIZE_PRESETS = [12, 18, 26, 36]
 
 const POPOVER_ENTER = {
-  duration: 0.2,
+  duration: 0.16,
   ease: EASE_OUT_EXPO
 } as const
 
 const POPOVER_EXIT = {
-  duration: 0.13,
+  duration: 0.1,
   ease: [0.4, 0, 1, 1] as const
-} as const
-
-const POPOVER_ANIM = {
-  duration: 0.16,
-  ease: EASE_OUT_EXPO
 } as const
 
 const SHAPE_PRESETS = [
@@ -95,6 +90,15 @@ function isLightHex(hex: string): boolean {
   const g = parseInt(clean.slice(2, 4), 16)
   const b = parseInt(clean.slice(4, 6), 16)
   return r * 0.299 + g * 0.587 + b * 0.114 > 186
+}
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.replace('#', '')
+  if (clean.length !== 6) return false
+  const r = parseInt(clean.slice(0, 2), 16)
+  const g = parseInt(clean.slice(2, 4), 16)
+  const b = parseInt(clean.slice(4, 6), 16)
+  return r * 0.299 + g * 0.587 + b * 0.114 < 58
 }
 
 declare global {
@@ -502,11 +506,55 @@ export function FloatingToolbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDoc, currentPageIndex])
 
+  // Stop any active microphone stream & timer cleanly on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current)
+        recordTimerRef.current = null
+      }
+      const rec = mediaRecorderRef.current
+      if (rec) {
+        rec.onstop = null
+        try {
+          if (rec.state !== 'inactive') rec.stop()
+        } catch {
+          // ignore
+        }
+        rec.stream.getTracks().forEach((t) => t.stop())
+        mediaRecorderRef.current = null
+      }
+    }
+  }, [])
+
   useEffect(() => {
     const onBeforeUnload = () => void flushAllDirty()
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') void flushAllDirty()
+    }
     window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [flushAllDirty])
+
+  // Always read latest handlers in keyboard shortcuts (eliminates stale closures on M / N after page/tab switches)
+  const shortcutHandlersRef = useRef({
+    handleSelectTool,
+    insertMathBoxQuick,
+    insertStickyQuick,
+    handleToggleRuler,
+    handleToggleProtractor
+  })
+  shortcutHandlersRef.current = {
+    handleSelectTool,
+    insertMathBoxQuick,
+    insertStickyQuick,
+    handleToggleRuler,
+    handleToggleProtractor
+  }
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -518,6 +566,7 @@ export function FloatingToolbar() {
       ) {
         return
       }
+      const h = shortcutHandlersRef.current
       const key = e.key.toLowerCase()
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault()
@@ -527,19 +576,19 @@ export function FloatingToolbar() {
         e.preventDefault()
         redo()
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (key === 'p') handleSelectTool('pen')
-        else if (key === 'h') handleSelectTool('highlighter')
-        else if (key === 'e') handleSelectTool('eraser')
-        else if (key === 'l') handleSelectTool('line')
-        else if (key === 's') handleSelectTool('shape')
-        else if (key === 'a') handleSelectTool('lasso')
-        else if (key === 't') handleSelectTool('text')
-        else if (key === 'm') insertMathBoxQuick()
-        else if (key === 'n') insertStickyQuick()
-        else if (key === 'k') handleSelectTool('laser')
-        else if (key === 'r') handleToggleRuler()
-        else if (key === 'g') handleToggleProtractor()
-        else if (key === 'v') handleSelectTool('pan')
+        if (key === 'p') h.handleSelectTool('pen')
+        else if (key === 'h') h.handleSelectTool('highlighter')
+        else if (key === 'e') h.handleSelectTool('eraser')
+        else if (key === 'l') h.handleSelectTool('line')
+        else if (key === 's') h.handleSelectTool('shape')
+        else if (key === 'a') h.handleSelectTool('lasso')
+        else if (key === 't') h.handleSelectTool('text')
+        else if (key === 'm') h.insertMathBoxQuick()
+        else if (key === 'n') h.insertStickyQuick()
+        else if (key === 'k') h.handleSelectTool('laser')
+        else if (key === 'r') h.handleToggleRuler()
+        else if (key === 'g') h.handleToggleProtractor()
+        else if (key === 'v') h.handleSelectTool('pan')
         else if (key === 'escape') {
           setOpenFlyout(null)
           window.dispatchEvent(new CustomEvent('notify:deselect-objects'))
@@ -548,8 +597,7 @@ export function FloatingToolbar() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [redo, selectTool, setOpenFlyout, toggleProtractor, toggleRuler, undo])
+  }, [redo, setOpenFlyout, undo])
 
   const currentColor =
     activeTool === 'highlighter'
@@ -610,7 +658,7 @@ export function FloatingToolbar() {
       }`}
     >
       {/* BRAND-NEW MINIMALIST STUDIO MATERIAL DOCK */}
-      <div className="notify-material pointer-events-auto relative flex h-[52px] items-center gap-1 rounded-[18px] px-2.5">
+      <div className="notify-material pointer-events-auto relative flex h-[52px] max-w-[calc(100%-24px)] items-center gap-1 rounded-[18px] px-2.5">
         {/* Undo / Redo */}
         <div className="flex items-center gap-0.5">
           <button
@@ -637,8 +685,21 @@ export function FloatingToolbar() {
 
         <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
 
-        {/* Core Tools */}
-        <div className="flex items-center gap-1">
+        {/* Core Tools (Pure GPU translate3d Sliding Active Pill — zero layoutId wobble) */}
+        <div className="relative flex items-center gap-1">
+          {(() => {
+            const activeToolIdx = primaryTools.findIndex((t) => t.id === activeTool)
+            if (activeToolIdx < 0) return null
+            return (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 left-0 h-[38px] w-[38px] rounded-xl bg-[var(--accent)] shadow-sm transition-transform duration-[210ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{
+                  transform: `translateX(${activeToolIdx * 42}px)`
+                }}
+              />
+            )
+          })()}
           {primaryTools.map(({ id, label, shortcut, Icon, hasMenu }) => {
             const active = activeTool === id
             return (
@@ -648,9 +709,10 @@ export function FloatingToolbar() {
                 onClick={() => handleSelectTool(id)}
                 title={`${label} (${shortcut})${hasMenu ? ' — Click again for settings' : ''}`}
                 aria-label={label}
-                className={`relative flex h-9.5 w-9.5 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+                aria-pressed={active}
+                className={`relative z-10 flex h-[38px] w-[38px] cursor-pointer items-center justify-center rounded-xl transition-colors duration-150 ${
                   active
-                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
+                    ? 'text-[var(--accent-fg)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -665,27 +727,45 @@ export function FloatingToolbar() {
                 ) : id === 'lasso' ? (
                   <LassoToolIcon
                     mode={lassoMode}
-                    className="h-[19px] w-[19px]"
-                    strokeWidth={active ? 2 : 1.75}
+                    className="h-[18px] w-[18px]"
+                    strokeWidth={1.85}
                   />
                 ) : (
-                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.1 : 1.8} />
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={1.85} />
                 )}
-                {hasMenu && active && (
-                  <span className="absolute bottom-[3px] h-[3px] w-3 rounded-full bg-current opacity-65" />
+                {hasMenu && (
+                  <span
+                    className={`pointer-events-none absolute bottom-[3px] h-[3px] w-3 rounded-full bg-current transition-opacity duration-150 ${
+                      active ? 'opacity-65' : 'opacity-0'
+                    }`}
+                  />
                 )}
               </button>
             )
           })}
         </div>
 
-        <span className="mx-1.5 h-6 w-px bg-[var(--border-subtle)]" />
+        {/* Active Text Placement Indicator (when user presses T) */}
+        {activeTool === 'text' && (
+          <button
+            type="button"
+            onClick={() => handleSelectTool('pen')}
+            title="Text placement mode active — click page to place text, or click here to return to Pen"
+            className="ml-0.5 flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-[var(--accent)] px-2 text-[11.5px] font-semibold text-[var(--accent-fg)] shadow-xs"
+          >
+            <Type className="h-3.5 w-3.5" strokeWidth={2.2} />
+            <span>Text</span>
+          </button>
+        )}
+
+        <span className="mx-1.5 h-6 w-px shrink-0 bg-[var(--border-subtle)]" />
 
         {/* Pinned Color Swatches Rack (Rounded checkerboard-framed squares for Shapes; circles for Pen/HL) */}
-        <div className="flex items-center gap-2 px-1">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto px-1">
           {colorSwatches.slice(0, MAX_PINNED_COLORS).map((hex, idx) => {
             const active = currentColor.toLowerCase() === hex.toLowerCase()
             const light = isLightHex(hex)
+            const dark = isDarkHex(hex)
             const isShapeMode = activeTool === 'shape'
             const showFillTint = isShapeMode && active && shapeFillEnabled && shapeFillOpacity > 0
             return (
@@ -727,7 +807,9 @@ export function FloatingToolbar() {
                     ? '0 1px 2px rgba(0, 0, 0, 0.12)'
                     : light
                       ? '0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1px rgba(15, 23, 42, 0.24)'
-                      : '0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14)'
+                      : dark
+                        ? '0 1px 2px rgba(0, 0, 0, 0.25), inset 0 0 0 1.5px rgba(255, 255, 255, 0.32)'
+                        : '0 1px 2px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14)'
                 }}
               >
                 {/* Layer 1: Checkerboard Transparency Base (fades in smoothly for Shapes) */}
@@ -899,39 +981,59 @@ export function FloatingToolbar() {
             REBUILT CLEAN MATERIAL FLYOUTS
             ==================================================================== */}
         <AnimatePresence>
-          {/* PEN FLYOUT */}
+          {/* PEN FLYOUT — Studio Physical Instrument Panel */}
           {openFlyout === 'pen' && (
             <motion.div
               key="dock-pen"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
-              className={`notify-material absolute left-10 ${popPos} z-50 w-[308px] cursor-default rounded-2xl p-4`}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
+              className={`notify-material absolute left-10 ${popPos} z-50 max-h-[calc(100vh-140px)] w-[324px] cursor-default overflow-y-auto rounded-[22px] p-4 shadow-[var(--shadow-float),inset_0_1px_0_rgba(255,255,255,0.12)]`}
             >
-              {/* Quick Physical Thickness Dot Presets */}
-              <div className="mb-4 flex items-center justify-between gap-1.5 rounded-xl bg-[var(--bg-canvas)] p-1.5 ring-1 ring-[var(--border-subtle)]">
+              {/* Recessed Physical Pen Instrument Tray */}
+              <PenInstrumentTray
+                activeStyle={penStyle}
+                inkColor={activeColor}
+                onSelect={setPenStyle}
+              />
+
+              {/* Live Ink Stroke Preview */}
+              <div className="mt-3">
+                <LiveStrokePreview
+                  styleId={penStyle}
+                  size={penSize}
+                  opacity={penOpacity}
+                  dash={penDash}
+                  inkColor={activeColor}
+                />
+              </div>
+
+              {/* Quick Thickness Dot Presets */}
+              <div className="mt-3 flex items-center justify-between gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-inset ring-[var(--border-subtle)]">
                 {PEN_SIZE_PRESETS.map((sz) => {
                   const active = Math.abs(penSize - sz) < 0.4
-                  const dotPx = Math.min(20, Math.max(5, sz * 1.8))
+                  const dotPx = Math.min(18, Math.max(4.5, sz * 1.65))
                   return (
                     <button
                       key={sz}
                       type="button"
                       onClick={() => setPenConfig({ penSize: sz })}
                       title={`${sz} pt`}
-                      className={`flex h-9 flex-1 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                      aria-label={`Stroke size ${sz} pt`}
+                      aria-pressed={active}
+                      className={`relative flex h-8 flex-1 cursor-pointer items-center justify-center rounded-[9px] transition-[background-color,transform] duration-150 active:scale-95 ${
                         active
-                          ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]'
+                          ? 'bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.14)] ring-1 ring-[var(--border-subtle)]'
                           : 'hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       <span
-                        className="rounded-full"
+                        className="rounded-full transition-transform duration-150"
                         style={{
                           width: dotPx,
                           height: dotPx,
                           backgroundColor: activeColor,
+                          opacity: Math.max(0.35, penOpacity),
                           boxShadow: isLightHex(activeColor)
                             ? '0 0 0 1px rgba(15,23,42,0.35)'
                             : undefined
@@ -942,31 +1044,8 @@ export function FloatingToolbar() {
                 })}
               </div>
 
-              {/* 2x3 Clean Pen Nib Grid */}
-              <div className="grid grid-cols-3 gap-1.5">
-                {(Object.keys(PEN_PROFILES) as PenStyleId[]).map((id) => {
-                  const active = penStyle === id
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setPenStyle(id)}
-                      className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <PenStyleGlyph styleId={id} />
-                      <span className="text-[11px] font-semibold text-[var(--text-primary)]">
-                        {PEN_PROFILES[id].label}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              <div className="mt-4 space-y-3">
+              {/* Precision Size & Opacity Sliders + Live Checkerboard Tip Swatch */}
+              <div className="mt-3.5 space-y-3">
                 <PrecisionSlider
                   label="Stroke Size"
                   valueLabel={`${penSize.toFixed(1)} pt`}
@@ -975,7 +1054,27 @@ export function FloatingToolbar() {
                   step={0.5}
                   value={penSize}
                   onChange={(v) => setPenConfig({ penSize: v })}
+                  trailingPreview={
+                    <div
+                      title={`${penSize.toFixed(1)} pt · ${Math.round(penOpacity * 100)}% opacity`}
+                      className="studio-checkerboard flex h-9 w-9 items-center justify-center rounded-full ring-1 ring-inset ring-[var(--border-subtle)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.14)]"
+                    >
+                      <span
+                        className="rounded-full transition-[width,height,opacity] duration-100"
+                        style={{
+                          width: `${Math.min(26, Math.max(4, penSize * 1.3))}px`,
+                          height: `${Math.min(26, Math.max(4, penSize * 1.3))}px`,
+                          backgroundColor: activeColor,
+                          opacity: penOpacity,
+                          boxShadow: isLightHex(activeColor)
+                            ? '0 0 0 1px rgba(15,23,42,0.32)'
+                            : undefined
+                        }}
+                      />
+                    </div>
+                  }
                 />
+
                 <PrecisionSlider
                   label="Opacity"
                   valueLabel={`${Math.round(penOpacity * 100)}%`}
@@ -986,21 +1085,62 @@ export function FloatingToolbar() {
                   onChange={(v) => setPenConfig({ penOpacity: v })}
                 />
 
-                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
-                  {(['solid', 'dashed', 'dotted'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setPenConfig({ penDash: d })}
-                      className={`cursor-pointer rounded-lg py-1.5 text-[11.5px] font-semibold capitalize transition-colors ${
-                        penDash === d
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-subtle)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
+                {/* Visual Stroke Pattern Segmented Control (Pure GPU translate3d pill) */}
+                <div
+                  role="radiogroup"
+                  aria-label="Stroke pattern"
+                  className="relative grid grid-cols-3 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-inset ring-[var(--border-subtle)]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-[9px] bg-[var(--bg-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.14)] ring-1 ring-[var(--border-subtle)] transition-transform duration-[190ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    style={{
+                      transform: `translateX(${
+                        penDash === 'solid' ? 0 : penDash === 'dashed' ? 100 : 200
+                      }%)`
+                    }}
+                  />
+                  {(
+                    [
+                      { id: 'solid', label: 'Solid', dashArray: undefined },
+                      { id: 'dashed', label: 'Dashed', dashArray: '4.5 3' },
+                      { id: 'dotted', label: 'Dotted', dashArray: '0.1 4.2' }
+                    ] as const
+                  ).map((item) => {
+                    const active = penDash === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setPenConfig({ penDash: item.id })}
+                        className={`relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-[9px] py-1.5 text-[11.5px] font-semibold transition-colors duration-150 ${
+                          active
+                            ? 'text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <svg
+                          viewBox="0 0 18 6"
+                          className="h-1.5 w-[18px] shrink-0"
+                          aria-hidden="true"
+                        >
+                          <line
+                            x1="1.5"
+                            y1="3"
+                            x2="16.5"
+                            y2="3"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeDasharray={item.dashArray}
+                          />
+                        </svg>
+                        <span>{item.label}</span>
+                      </button>
+                    )
+                  })}
                 </div>
 
                 <div className="border-t border-[var(--border-subtle)] pt-1.5">
@@ -1023,10 +1163,9 @@ export function FloatingToolbar() {
           {openFlyout === 'highlighter' && (
             <motion.div
               key="dock-hl"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
               className={`notify-material absolute left-20 ${popPos} z-50 w-[280px] cursor-default rounded-2xl p-4`}
             >
               <div className="mb-4 flex items-center gap-1.5 rounded-xl bg-[var(--bg-canvas)] p-1.5 ring-1 ring-[var(--border-subtle)]">
@@ -1085,11 +1224,10 @@ export function FloatingToolbar() {
           {openFlyout === 'eraser' && (
             <motion.div
               key="dock-eraser"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
-              className={`notify-material absolute left-28 ${popPos} z-50 w-[292px] cursor-default rounded-2xl p-4`}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
+              className={`notify-material absolute left-28 ${popPos} z-50 max-h-[calc(100vh-140px)] w-[292px] cursor-default overflow-y-auto rounded-2xl p-4`}
             >
               <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
                 {(
@@ -1208,10 +1346,9 @@ export function FloatingToolbar() {
             return (
             <motion.div
               key="dock-shape"
-              initial={{ opacity: 0, y: isBottom ? 8 : -8, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_ENTER }}
-              exit={{ opacity: 0, y: isBottom ? 5 : -5, scale: 0.98, transition: POPOVER_EXIT }}
-              style={{ transformOrigin: isBottom ? 'bottom center' : 'top center' }}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
               className={`notify-material absolute left-28 ${popPos} z-50 w-[264px] cursor-default rounded-2xl p-3.5`}
             >
               {/* Top: 3 Circular Stroke-Width Presets with Pure GPU Sliding Pill */}
@@ -1401,10 +1538,9 @@ export function FloatingToolbar() {
           {openFlyout === 'lasso' && (
             <motion.div
               key="dock-lasso"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
               className={`notify-material absolute left-48 ${popPos} z-50 w-[256px] cursor-default rounded-2xl p-4`}
             >
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--bg-canvas)] p-1 ring-1 ring-[var(--border-subtle)]">
@@ -1447,10 +1583,9 @@ export function FloatingToolbar() {
           {openFlyout === 'more' && (
             <motion.div
               key="dock-more"
-              initial={{ opacity: 0, y: isBottom ? 6 : -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: isBottom ? 4 : -4 }}
-              transition={POPOVER_ANIM}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
               className={`notify-material absolute right-0 ${popPos} z-50 w-[264px] cursor-default rounded-2xl p-2 text-[13px]`}
             >
               <div className="space-y-0.5">
@@ -1595,11 +1730,10 @@ export function FloatingToolbar() {
             return (
             <motion.div
               key="dock-color"
-              initial={{ opacity: 0, y: isBottom ? 8 : -8, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1, transition: POPOVER_ENTER }}
-              exit={{ opacity: 0, y: isBottom ? 5 : -5, scale: 0.98, transition: POPOVER_EXIT }}
-              style={{ transformOrigin: isBottom ? 'bottom right' : 'top right' }}
-              className={`notify-material absolute right-6 ${popPos} z-50 w-[304px] cursor-default rounded-2xl p-4`}
+              initial={{ opacity: 0, y: isBottom ? 5 : -5 }}
+              animate={{ opacity: 1, y: 0, transition: POPOVER_ENTER }}
+              exit={{ opacity: 0, y: isBottom ? 4 : -4, transition: POPOVER_EXIT }}
+              className={`notify-material absolute right-6 ${popPos} z-50 max-h-[calc(100vh-140px)] w-[304px] cursor-default overflow-y-auto rounded-2xl p-4`}
             >
               <AnimatePresence mode="wait" initial={false}>
               {editingCustomIdx !== null ? (

@@ -6,7 +6,7 @@ import { NOTIFY_BOOK_EXT, NOTIFY_TRASH_DIR } from '@shared/constants'
 import { NotebookManifestSchema } from '@shared/schemas'
 import type { VaultService } from '../storage/vaultService'
 import { atomicWriteJson } from '../storage/atomic'
-import { normalizeRelPath, resolveInsideVault, uniqueEntryName } from '../storage/paths'
+import { assertInsideVault, normalizeRelPath, resolveInsideVault, uniqueEntryName } from '../storage/paths'
 
 async function addDirToZip(zip: JSZip, dirAbs: string, zipPrefix = ''): Promise<void> {
   const entries = await fs.readdir(dirAbs, { withFileTypes: true }).catch(() => [])
@@ -82,18 +82,33 @@ export async function importNotebookArchive(
     }
 
     const parsed = NotebookManifestSchema.parse(JSON.parse(await manifestFile.async('string')))
+
+    // Verify PDF source exists before creating sidecar directory so we never leave orphaned sidecars
+    const srcPdfEntry =
+      parsed.kind === 'pdf' && parsed.sourcePdfName
+        ? zip.file(`source/${parsed.sourcePdfName}`)
+        : null
+    if (parsed.kind === 'pdf' && !srcPdfEntry) {
+      return { ok: false, error: 'Archive is missing its source PDF file.' }
+    }
+
     const newId = `nb_${randomBytes(5).toString('hex')}`
     const newSidecarDir = vault.getItemSidecarDir(safeDir, newId)
     await fs.mkdir(newSidecarDir, { recursive: true })
 
-    // Unpack all sidecar files (pages, assets, audio, cache)
+    // Unpack all sidecar files (pages, assets, audio, cache) with strict Zip Slip containment
     const sidecarEntries = Object.values(zip.files).filter(
       (f) => !f.dir && f.name.startsWith('sidecar/') && f.name !== 'sidecar/manifest.json'
     )
     for (const file of sidecarEntries) {
-      const rel = file.name.slice('sidecar/'.length)
-      if (rel.includes('..')) continue
+      const rel = file.name.slice('sidecar/'.length).replace(/\\/g, '/')
+      if (!rel || rel.includes('..') || /^[a-zA-Z]:/.test(rel) || rel.startsWith('/')) continue
       const destAbs = join(newSidecarDir, ...rel.split('/'))
+      try {
+        assertInsideVault(newSidecarDir, destAbs)
+      } catch {
+        continue
+      }
       await fs.mkdir(join(destAbs, '..'), { recursive: true })
       await fs.writeFile(destAbs, await file.async('nodebuffer'))
     }
@@ -101,14 +116,11 @@ export async function importNotebookArchive(
     let nextTitle = parsed.title
     let nextPdfName: string | null = null
 
-    if (parsed.kind === 'pdf' && parsed.sourcePdfName) {
-      const srcEntry = zip.file(`source/${parsed.sourcePdfName}`)
-      if (srcEntry) {
-        const uniquePdf = await uniqueEntryName(dirAbs, parsed.title, '.pdf')
-        await fs.writeFile(join(dirAbs, uniquePdf), await srcEntry.async('nodebuffer'))
-        nextPdfName = uniquePdf
-        nextTitle = basename(uniquePdf, '.pdf')
-      }
+    if (parsed.kind === 'pdf' && srcPdfEntry) {
+      const uniquePdf = await uniqueEntryName(dirAbs, parsed.title, '.pdf')
+      await fs.writeFile(join(dirAbs, uniquePdf), await srcPdfEntry.async('nodebuffer'))
+      nextPdfName = uniquePdf
+      nextTitle = basename(uniquePdf, '.pdf')
     } else {
       const uniqueMarker = await uniqueEntryName(dirAbs, parsed.title, NOTIFY_BOOK_EXT)
       nextTitle = basename(uniqueMarker, NOTIFY_BOOK_EXT)

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Command } from 'cmdk'
+import { Dialog } from 'radix-ui'
 import Fuse from 'fuse.js'
-import { motion, AnimatePresence } from 'motion/react'
+import { motion } from 'motion/react'
 import {
   BookOpen,
   BookPlus,
@@ -67,38 +68,45 @@ export function CommandPalette({
   }
 
   return (
-    <AnimatePresence>
-      {commandPaletteOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 pt-[14vh] backdrop-blur-xs"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) close()
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: -8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -8 }}
-            transition={TRANSITION_MODAL}
-            className="notify-glass w-full max-w-[560px] overflow-hidden rounded-2xl"
+    <Dialog.Root
+      open={commandPaletteOpen}
+      onOpenChange={(o) => {
+        if (!o) close()
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs" />
+        <Dialog.Content asChild>
+          <div
+            className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] outline-none"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) close()
+            }}
           >
-            <Command shouldFilter={false} className="flex flex-col">
-              <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
-                <Search className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
-                <Command.Input
-                  autoFocus
-                  value={query}
-                  onValueChange={setQuery}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') close()
-                  }}
-                  placeholder="Search folders, PDFs, notebooks, tags, or run an action..."
-                  className="w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
-                <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                  ESC
-                </kbd>
-              </div>
+            <Dialog.Title className="sr-only">Command Palette</Dialog.Title>
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={TRANSITION_MODAL}
+              className="notify-glass w-full max-w-[560px] overflow-hidden rounded-2xl"
+            >
+              <Command shouldFilter={false} className="flex flex-col">
+                <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+                  <Search className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.75} />
+                  <Command.Input
+                    autoFocus
+                    value={query}
+                    onValueChange={setQuery}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') close()
+                    }}
+                    placeholder="Search folders, PDFs, notebooks, tags, or run an action..."
+                    className="w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  />
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                    ESC
+                  </kbd>
+                </div>
 
               <Command.List className="max-h-[380px] overflow-y-auto p-2 text-[13px]">
                 {matchedNotebooks.length > 0 && (
@@ -239,7 +247,8 @@ export function CommandPalette({
             </Command>
           </motion.div>
         </div>
-      )}
-    </AnimatePresence>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

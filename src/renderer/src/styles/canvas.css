@@ -180,3 +180,195 @@ select {
 .notify-slider::-webkit-slider-thumb:active {
   transform: scale(1.06);
 }
+
+/* ============================================================================
+   STUDIO PEN TRAY & TACTILE FLYOUT PRIMITIVES
+   ============================================================================ */
+
+/* Sculpted recessed physical tray for vertical pen instruments */
+.studio-pen-tray {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-canvas) 92%, #000000 8%) 0%,
+    var(--bg-canvas) 32%,
+    color-mix(in srgb, var(--bg-surface) 70%, var(--bg-canvas) 30%) 100%
+  );
+  box-shadow:
+    inset 0 7px 14px -6px rgba(0, 0, 0, 0.28),
+    inset 0 1px 2px rgba(0, 0, 0, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+}
+
+:root[data-theme="dark-studio"] .studio-pen-tray,
+:root[data-theme="oled-black"] .studio-pen-tray,
+:root[data-theme="midnight-nord"] .studio-pen-tray,
+:root[data-theme="forest-pine"] .studio-pen-tray {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.42) 0%,
+    rgba(0, 0, 0, 0.22) 38%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  box-shadow:
+    inset 0 8px 18px -6px rgba(0, 0, 0, 0.72),
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Tactile metallic-ceramic slider knob (stationary, zero hover jitter) */
+.studio-slider-knob {
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 1) 0%, rgba(240, 241, 245, 0.98) 55%, rgba(218, 221, 228, 0.96) 100%);
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.24),
+    0 1px 1.5px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.10);
+  transition: box-shadow 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
+}
+
+.studio-slider-group:hover .studio-slider-knob {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 3px 7px rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0.5px rgba(255, 255, 255, 1);
+}
+
+.studio-slider-group:active .studio-slider-knob,
+.studio-slider-group:has(input:focus-visible) .studio-slider-knob {
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 2px 5px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0.5px rgba(255, 255, 255, 1);
+}
+
+/* Refined Studio Toggle Switch (zero position shift, GPU-composited thumb) */
+.studio-switch-track {
+  box-shadow:
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.22),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.studio-switch-track[data-checked="true"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 92%, #ffffff 8%) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 1.5px rgba(0, 0, 0, 0.18),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+}
+
+.studio-switch-track[data-checked="false"] {
+  background: color-mix(in srgb, var(--text-primary) 16%, var(--bg-elevated) 84%);
+}
+
+.studio-switch-row:hover .studio-switch-track {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent),
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.20),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.10);
+}
+
+.studio-switch-thumb {
+  background: linear-gradient(180deg, #ffffff 0%, #f3f4f6 100%);
+  box-shadow:
+    0 1.5px 3px rgba(0, 0, 0, 0.28),
+    0 0.5px 1px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Subtle transparency checkerboard for live brush tip preview */
+.studio-checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, rgba(148, 163, 184, 0.24) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(148, 163, 184, 0.24) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.24) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.24) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+:root[data-theme="dark-studio"] .studio-checkerboard,
+:root[data-theme="oled-black"] .studio-checkerboard,
+:root[data-theme="midnight-nord"] .studio-checkerboard,
+:root[data-theme="forest-pine"] .studio-checkerboard {
+  background-color: #24242c;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.09) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.09) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.09) 75%);
+}
+
+/* Native accessible range overlay inside PrecisionSlider */
+.studio-native-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.studio-native-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thumb-size, 20px);
+  height: var(--thumb-size, 20px);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.studio-native-range::-moz-range-thumb {
+  width: var(--thumb-size, 20px);
+  height: var(--thumb-size, 20px);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Touch-safe hover lift on pen tray — button hit-box stays stationary, only inner visual moves! */
+.studio-pen-visual {
+  transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), opacity 180ms ease;
+}
+
+.studio-pen-btn[data-active="true"] .studio-pen-visual {
+  transform: translateY(-10px);
+  opacity: 1;
+}
+
+.studio-pen-btn[data-active="false"] .studio-pen-visual {
+  transform: translateY(7px);
+  opacity: 0.85;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .studio-pen-btn[data-active="false"]:hover .studio-pen-visual {
+    transform: translateY(0px);
+    opacity: 1;
+  }
+}
+
+.studio-pen-btn:active .studio-pen-visual {
+  transform: translateY(-6px) scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-pen-visual,
+  .studio-switch-thumb,
+  .studio-slider-knob {
+    transition: opacity 150ms ease;
+  }
+}

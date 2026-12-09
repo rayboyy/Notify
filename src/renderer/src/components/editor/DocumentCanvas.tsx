@@ -116,6 +116,7 @@ export function DocumentCanvas() {
   const lastCenteredWidthRef = useRef(1000)
   const panMomentumRafRef = useRef<number | null>(null)
   const smoothScrollRafRef = useRef<number | null>(null)
+  const scrollEventRafRef = useRef<number | null>(null)
   const wheelSmoothRef = useRef<{
     active: boolean
     rafId: number | null
@@ -590,14 +591,14 @@ export function DocumentCanvas() {
         smoothScrollRafRef.current = null
       }
 
-      // Detect discrete mouse-wheel notches vs precision Windows trackpad gestures
+      // Detect ONLY genuine discrete mouse-wheel notches (never hijack fast Windows trackpad swipes!)
       const absY = Math.abs(e.deltaY)
-      const absX = Math.abs(e.deltaX)
       const isDiscreteWheel =
         e.deltaMode !== 0 ||
-        absY >= 48 ||
-        absX >= 48 ||
-        (Number.isInteger(e.deltaY) && absY > 0 && absY % 50 === 0)
+        (e.deltaX === 0 &&
+          absY >= 100 &&
+          Number.isInteger(e.deltaY) &&
+          (absY % 100 === 0 || absY % 120 === 0))
 
       if (!isDiscreteWheel) {
         // Precision trackpad already has native OS 1:1 momentum — don't double-smooth it!
@@ -611,7 +612,7 @@ export function DocumentCanvas() {
 
       e.preventDefault()
       const store = useEditorStore.getState()
-      const unitScale = e.deltaMode === 1 ? 38 : e.deltaMode === 2 ? el.clientHeight * 0.85 : 1.18
+      const unitScale = e.deltaMode === 1 ? 38 : e.deltaMode === 2 ? el.clientHeight * 0.85 : 1.15
       let dx = e.deltaX * unitScale
       let dy = e.deltaY * unitScale
       if (e.shiftKey && dx === 0 && dy !== 0) {
@@ -641,16 +642,16 @@ export function DocumentCanvas() {
         ws.lastTime = now
 
         // Buttery critically-damped exponential ease-out (instant response + feather-soft glide)
-        const alpha = 1 - Math.exp(-12.5 * dt)
+        const alpha = 1 - Math.exp(-14 * dt)
         ws.currentTop += (ws.targetTop - ws.currentTop) * alpha
         ws.currentLeft += (ws.targetLeft - ws.currentLeft) * alpha
 
         const remY = Math.abs(ws.targetTop - ws.currentTop)
         const remX = Math.abs(ws.targetLeft - ws.currentLeft)
 
-        if (remY < 0.4 && remX < 0.4) {
-          el.scrollTop = ws.targetTop
-          if (!useEditorStore.getState().panningLock) {
+        if (remY < 0.5 && remX < 0.5) {
+          if (Math.abs(el.scrollTop - ws.targetTop) >= 0.5) el.scrollTop = ws.targetTop
+          if (!useEditorStore.getState().panningLock && Math.abs(el.scrollLeft - ws.targetLeft) >= 0.5) {
             el.scrollLeft = ws.targetLeft
           }
           ws.active = false
@@ -658,8 +659,8 @@ export function DocumentCanvas() {
           return
         }
 
-        el.scrollTop = ws.currentTop
-        if (!useEditorStore.getState().panningLock) {
+        if (remY >= 0.5) el.scrollTop = ws.currentTop
+        if (!useEditorStore.getState().panningLock && remX >= 0.5) {
           el.scrollLeft = ws.currentLeft
         }
         ws.rafId = requestAnimationFrame(stepScroll)
@@ -742,35 +743,50 @@ export function DocumentCanvas() {
     }
   }, [cancelPanMomentum, layoutMode, pageOffsets, scrollToPageRequest, virtualizer])
 
-  // Track visible page index during vertical scroll & remember exact scroll position for instant tab switching
+  // Track visible page index during vertical scroll & remember exact scroll position (rAF-throttled for 120fps)
   const handleScroll = useCallback(() => {
-    const el = scrollRef.current
-    if (el && activeDoc?.entry.id && !zoomAnimRef.current.active && pendingCommitAnchorRef.current === null) {
-      saveDocScrollPosition(activeDoc.entry.id, el.scrollTop, el.scrollLeft)
-    }
-    if (layoutMode !== 'vertical') return
-    if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null || smoothScrollRafRef.current !== null) return
-    const items = virtualizer.getVirtualItems()
-    if (items.length === 0) return
-    const scrollTop = el?.scrollTop ?? 0
-    const viewMid = scrollTop + viewportSize.height * 0.35
-    const activeItem =
-      items.find((it) => it.start <= viewMid && it.end >= viewMid) ?? items[0]
-    if (activeItem) {
-      setCurrentPageIndex(activeItem.index)
-    }
+    if (scrollEventRafRef.current !== null) return
+    scrollEventRafRef.current = requestAnimationFrame(() => {
+      scrollEventRafRef.current = null
+      const el = scrollRef.current
+      if (el && activeDoc?.entry.id && !zoomAnimRef.current.active && pendingCommitAnchorRef.current === null) {
+        saveDocScrollPosition(activeDoc.entry.id, el.scrollTop, el.scrollLeft)
+      }
+      if (layoutMode !== 'vertical') return
+      if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null || smoothScrollRafRef.current !== null) return
+      const items = virtualizer.getVirtualItems()
+      if (items.length === 0) return
+      const scrollTop = el?.scrollTop ?? 0
+      const viewMid = scrollTop + viewportSize.height * 0.35
+      const activeItem =
+        items.find((it) => it.start <= viewMid && it.end >= viewMid) ?? items[0]
+      if (activeItem && useEditorStore.getState().currentPageIndex !== activeItem.index) {
+        setCurrentPageIndex(activeItem.index)
+      }
+    })
   }, [activeDoc?.entry.id, layoutMode, setCurrentPageIndex, viewportSize.height, virtualizer])
+
+  useEffect(() => {
+    return () => {
+      if (scrollEventRafRef.current !== null) {
+        cancelAnimationFrame(scrollEventRafRef.current)
+        scrollEventRafRef.current = null
+      }
+    }
+  }, [])
 
   // Keyboard navigation + Ctrl+Wheel Zoom + Space Panning
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         document.activeElement instanceof HTMLInputElement ||
-        document.activeElement instanceof HTMLTextAreaElement
+        document.activeElement instanceof HTMLTextAreaElement ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable
       ) {
         return
       }
       if (e.code === 'Space') {
+        e.preventDefault()
         setSpacePanning(true)
       } else if (layoutMode !== 'vertical' && e.key === 'ArrowRight') {
         e.preventDefault()
@@ -797,11 +813,18 @@ export function DocumentCanvas() {
       }
     }
 
+    const onWindowBlur = () => {
+      setSpacePanning(false)
+      panDragRef.current = null
+    }
+
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onWindowBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onWindowBlur)
     }
   }, [currentPageIndex, jumpToPage, layoutMode, requestSmoothZoom, zoomBy])
 

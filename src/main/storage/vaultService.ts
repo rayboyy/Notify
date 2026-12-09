@@ -531,12 +531,22 @@ export class VaultService {
 
     if (patch.name && patch.name.trim() && patch.name.trim() !== currentName) {
       const parentAbs = resolveInsideVault(this.vaultRoot, parentRel)
-      const safeNewName = await uniqueEntryName(parentAbs, patch.name)
+      const sanitizedNew = sanitizeWindowsName(patch.name.trim())
+      const isCaseOnlyRename = sanitizedNew.toLowerCase() === currentName.toLowerCase()
+      const safeNewName = isCaseOnlyRename
+        ? sanitizedNew
+        : await uniqueEntryName(parentAbs, patch.name)
       const oldAbs = resolveInsideVault(this.vaultRoot, currentRel)
       const newRel = parentRel ? `${parentRel}/${safeNewName}` : safeNewName
       const newAbs = resolveInsideVault(this.vaultRoot, newRel)
       this.notifyWrite()
-      await movePathSafe(oldAbs, newAbs)
+      if (isCaseOnlyRename) {
+        const tmpAbs = join(parentAbs, `${safeNewName}.__case_${Date.now()}`)
+        await movePathSafe(oldAbs, tmpAbs)
+        await movePathSafe(tmpAbs, newAbs)
+      } else {
+        await movePathSafe(oldAbs, newAbs)
+      }
       currentRel = newRel
     }
 
@@ -737,15 +747,29 @@ export class VaultService {
     let nextTitle = existing.title
 
     if (patch.title && patch.title.trim() && patch.title.trim() !== existing.title) {
+      const sanitizedTitle = sanitizeWindowsName(patch.title.trim())
+      const isCaseOnlyRename = sanitizedTitle.toLowerCase() === existing.title.toLowerCase()
       if (existing.kind === 'pdf' && existing.sourcePdfName) {
-        const newPdfName = await uniqueEntryName(dirAbs, patch.title, '.pdf')
+        const newPdfName = isCaseOnlyRename
+          ? `${sanitizedTitle}.pdf`
+          : await uniqueEntryName(dirAbs, patch.title, '.pdf')
         this.notifyWrite()
-        await movePathSafe(join(dirAbs, existing.sourcePdfName), join(dirAbs, newPdfName))
+        const oldPdfAbs = join(dirAbs, existing.sourcePdfName)
+        const newPdfAbs = join(dirAbs, newPdfName)
+        if (isCaseOnlyRename && oldPdfAbs.toLowerCase() === newPdfAbs.toLowerCase()) {
+          const tmpAbs = join(dirAbs, `${sanitizedTitle}.__case_${Date.now()}.pdf`)
+          await movePathSafe(oldPdfAbs, tmpAbs)
+          await movePathSafe(tmpAbs, newPdfAbs)
+        } else {
+          await movePathSafe(oldPdfAbs, newPdfAbs)
+        }
         nextSourcePdfName = newPdfName
         nextTitle = basename(newPdfName, '.pdf')
       } else if (existing.kind === 'notebook') {
         const oldMarker = join(dirAbs, `${sanitizeWindowsName(existing.title)}${NOTIFY_BOOK_EXT}`)
-        const newMarkerName = await uniqueEntryName(dirAbs, patch.title, NOTIFY_BOOK_EXT)
+        const newMarkerName = isCaseOnlyRename
+          ? `${sanitizedTitle}${NOTIFY_BOOK_EXT}`
+          : await uniqueEntryName(dirAbs, patch.title, NOTIFY_BOOK_EXT)
         nextTitle = basename(newMarkerName, NOTIFY_BOOK_EXT)
         this.notifyWrite()
         if (await pathExists(oldMarker)) {
@@ -762,6 +786,10 @@ export class VaultService {
     const updated = NotebookManifestSchema.parse({
       ...existing,
       ...patch,
+      id: existing.id,
+      kind: existing.kind,
+      sourceFingerprint: existing.sourceFingerprint,
+      createdAt: existing.createdAt,
       title: nextTitle,
       sourcePdfName: nextSourcePdfName,
       cover: patch.cover ? { ...existing.cover, ...patch.cover } : existing.cover,
@@ -998,6 +1026,34 @@ export class VaultService {
         await fs.mkdir(this.getItemsDir(meta.originalRelDir), { recursive: true })
         const destSidecar = this.getItemSidecarDir(meta.originalRelDir, meta.notebookId)
         await movePathSafe(trashSidecar, destSidecar)
+
+        // If filename collided on restore, update manifest & marker so annotations stay linked!
+        if (restoredName !== meta.originalEntryName) {
+          const manifestPath = join(destSidecar, 'manifest.json')
+          if (await pathExists(manifestPath)) {
+            try {
+              const mRaw = await fs.readFile(manifestPath, 'utf8')
+              const existingM = NotebookManifestSchema.parse(JSON.parse(mRaw))
+              const nextTitle = basename(restoredName, ext)
+              const updatedM = NotebookManifestSchema.parse({
+                ...existingM,
+                title: nextTitle,
+                sourcePdfName: existingM.kind === 'pdf' ? restoredName : existingM.sourcePdfName,
+                updatedAt: new Date().toISOString()
+              })
+              await atomicWriteJson(manifestPath, updatedM)
+              if (existingM.kind === 'notebook') {
+                await atomicWriteJson(join(destDirAbs, restoredName), {
+                  schemaVersion: 1,
+                  notebookId: existingM.id,
+                  title: nextTitle
+                })
+              }
+            } catch {
+              // Keep restored files intact if manifest parse fails
+            }
+          }
+        }
       }
     }
 

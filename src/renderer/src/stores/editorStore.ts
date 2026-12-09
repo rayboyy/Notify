@@ -494,6 +494,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
       pages: nextPages
     })
+    if (get().activeDoc?.entry.id !== entry.id) return
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
@@ -534,6 +535,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
       pages: nextPages
     })
+    if (get().activeDoc?.entry.id !== entry.id) return
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
@@ -613,6 +615,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const updated = await window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
       pages: nextPages
     })
+    if (get().activeDoc?.entry.id !== entry.id) return
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: insertAt,
@@ -635,6 +638,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       activeDoc.entry.id,
       { pages: nextPages }
     )
+    if (get().activeDoc?.entry.id !== activeDoc.entry.id) return
     set({ activeDoc: { ...activeDoc, manifest: updated } })
   },
 
@@ -652,6 +656,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       activeDoc.entry.id,
       { pages: nextPages }
     )
+    if (get().activeDoc?.entry.id !== activeDoc.entry.id) return
     set({ activeDoc: { ...activeDoc, manifest: updated } })
     toast.success(nowBookmarked ? 'Page bookmarked' : 'Bookmark removed')
   },
@@ -667,6 +672,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       activeDoc.entry.id,
       { pages: nextPages }
     )
+    if (get().activeDoc?.entry.id !== activeDoc.entry.id) return
     set({ activeDoc: { ...activeDoc, manifest: updated } })
   },
 
@@ -683,6 +689,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       activeDoc.entry.id,
       { pages: nextPages }
     )
+    if (get().activeDoc?.entry.id !== activeDoc.entry.id) return
     set({
       activeDoc: { ...activeDoc, manifest: updated },
       currentPageIndex: Math.min(currentPageIndex, nextPages.length - 1)
@@ -699,6 +706,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       activeDoc.entry.id,
       { favorite: nextFav }
     )
+    if (get().activeDoc?.entry.id !== activeDoc.entry.id) return
     set({ activeDoc: { ...activeDoc, manifest: updated } })
   }
 }))
+
+export function clearEditorVaultCaches(): void {
+  if (progressTimer) {
+    clearTimeout(progressTimer)
+    progressTimer = null
+  }
+  docSessionCache.clear()
+  useEditorStore.setState({
+    activeDoc: null,
+    currentPageIndex: 0,
+    outline: []
+  })
+}

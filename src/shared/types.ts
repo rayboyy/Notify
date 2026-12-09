@@ -98,6 +98,8 @@ export interface NotifyAPI {
     close: () => Promise<void>
     getState: () => Promise<WindowState>
     onStateChange: (callback: (state: WindowState) => void) => () => void
+    onBeforeClose: (callback: () => void) => () => void
+    confirmClose: () => void
   }
   settings: {
     get: () => Promise<AppSettings>

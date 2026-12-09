@@ -45,8 +45,20 @@ export function DocSearchBar({ onClose }: DocSearchBarProps) {
           const p = pages[i]
           let matched = false
 
-          // 1. Check loaded text boxes & sticky notes
-          const ann = pagesData[p.id]
+          // 1. Check text boxes & sticky notes (load from disk if page isn't in memory yet!)
+          let ann = pagesData[p.id]
+          if (!ann && p.hasAnnotations) {
+            try {
+              ann = await window.notifyAPI.annotations.loadPage(
+                activeDoc.entry.relDir,
+                activeDoc.entry.id,
+                p.id
+              )
+            } catch {
+              // ignore unreadable annotation file
+            }
+          }
+          if (cancelled) return
           if (ann) {
             const combinedNotes = [
               ...ann.textBoxes.map((t) => t.text),
@@ -106,11 +118,11 @@ export function DocSearchBar({ onClose }: DocSearchBarProps) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: -8, scale: 0.96 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -8, scale: 0.96 }}
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
       transition={TRANSITION_POPOVER}
-      className="notify-glass fixed right-6 top-[102px] z-40 flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px]"
+      className="notify-glass absolute right-4 top-3 z-40 flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px]"
     >
       <Search className="h-3.5 w-3.5 text-[var(--accent)]" />
       <input

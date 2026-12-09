@@ -1,6 +1,6 @@
 {
   "name": "notify",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Local-first Windows PDF library, notebook organizer, and digital ink studio.",
   "main": "./out/main/index.js",
   "author": "Notify",

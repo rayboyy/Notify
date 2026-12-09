@@ -31,6 +31,18 @@ const notifyAPI: NotifyAPI = {
       return () => {
         ipcRenderer.removeListener('window:state-changed', listener)
       }
+    },
+    onBeforeClose: (callback: () => void) => {
+      const listener = (): void => {
+        callback()
+      }
+      ipcRenderer.on('window:before-close', listener)
+      return () => {
+        ipcRenderer.removeListener('window:before-close', listener)
+      }
+    },
+    confirmClose: () => {
+      ipcRenderer.send('window:confirm-close')
     }
   },
   settings: {

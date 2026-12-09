@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { toast } from 'sonner'
 import type { PageAnnotationData, Shape, Stroke } from '@shared/schemas'
 import { invalidateStrokePath } from '@renderer/lib/inkEngine'
 
@@ -11,6 +12,13 @@ interface HistoryEntry {
 const MAX_UNDO_STEPS = 200
 const MAX_CACHED_DOCS = 8
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const pageRevisions = new Map<string, number>()
+
+function bumpPageRevision(pageId: string): number {
+  const next = (pageRevisions.get(pageId) ?? 0) + 1
+  pageRevisions.set(pageId, next)
+  return next
+}
 
 interface CachedDocAnnotations {
   pages: Record<string, PageAnnotationData>
@@ -124,7 +132,9 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
           if (pageData) {
             void window.notifyAPI.annotations
               .savePage(outRelDir, outNotebookId, pageId, pageData, true)
-              .catch(() => {})
+              .catch(() => {
+                toast.error('Failed to save page annotations')
+              })
           }
         }
       }
@@ -132,6 +142,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
 
     for (const timer of saveTimers.values()) clearTimeout(timer)
     saveTimers.clear()
+    pageRevisions.clear()
 
     const cached = docAnnotationCache.get(key)
     if (cached) {
@@ -239,6 +250,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
       -MAX_UNDO_STEPS
     )
 
+    bumpPageRevision(pageId)
     set({
       pages: { ...state.pages, [pageId]: next },
       dirtyPages: { ...state.dirtyPages, [pageId]: true },
@@ -325,6 +337,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     const { undoStack, redoStack, pages, dirtyPages } = get()
     if (undoStack.length === 0) return
     const entry = undoStack[undoStack.length - 1]
+    bumpPageRevision(entry.pageId)
     set({
       pages: { ...pages, [entry.pageId]: entry.before },
       dirtyPages: { ...dirtyPages, [entry.pageId]: true },
@@ -348,6 +361,7 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     const { undoStack, redoStack, pages, dirtyPages } = get()
     if (redoStack.length === 0) return
     const entry = redoStack[redoStack.length - 1]
+    bumpPageRevision(entry.pageId)
     set({
       pages: { ...pages, [entry.pageId]: entry.after },
       dirtyPages: { ...dirtyPages, [entry.pageId]: true },
@@ -374,9 +388,12 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     if (!data) return
 
     const expectedKey = state.docKey
+    const savedRevision = pageRevisions.get(pageId) ?? 0
     try {
       await window.notifyAPI.annotations.savePage(state.relDir, state.notebookId, pageId, data, true)
       if (get().docKey !== expectedKey) return
+      // Only clear dirty flag if no newer strokes/edits arrived while this save was in flight!
+      if ((pageRevisions.get(pageId) ?? 0) !== savedRevision) return
       const nextDirty = { ...get().dirtyPages }
       delete nextDirty[pageId]
       const stillDirty = Object.keys(nextDirty).length > 0
@@ -397,3 +414,21 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     await Promise.all(dirtyIds.map((id) => get().flushPage(id)))
   }
 }))
+
+export function clearAnnotationVaultCaches(): void {
+  for (const timer of saveTimers.values()) clearTimeout(timer)
+  saveTimers.clear()
+  pageRevisions.clear()
+  docAnnotationCache.clear()
+  useAnnotationStore.setState({
+    docKey: null,
+    relDir: '',
+    notebookId: '',
+    pages: {},
+    loadingPages: {},
+    dirtyPages: {},
+    saveStatus: 'idle',
+    undoStack: [],
+    redoStack: []
+  })
+}

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, ipcMain, screen } from 'electron'
 import { join } from 'path'
 import { THEME_BACKGROUNDS, type AppSettings, type ThemeId } from '@shared/settingsSchema'
 import type { WindowState } from '@shared/types'
@@ -6,6 +6,11 @@ import { updateSettings } from './settings'
 
 let mainWindow: BrowserWindow | null = null
 let saveBoundsTimer: NodeJS.Timeout | null = null
+let forceClosing = false
+
+export function markForceClosing(): void {
+  forceClosing = true
+}
 
 function getSafeBounds(bounds: AppSettings['windowBounds']): Electron.Rectangle | { width: number; height: number } {
   const width = Math.max(900, bounds.width)
@@ -123,6 +128,33 @@ export function createMainWindow(settings: AppSettings): BrowserWindow {
   win.on('blur', () => broadcastWindowState(win))
   win.on('resize', () => scheduleBoundsSave(win))
   win.on('move', () => scheduleBoundsSave(win))
+
+  let allowClose = false
+  let closingInProgress = false
+  win.on('close', (e) => {
+    if (allowClose || forceClosing || win.isDestroyed()) return
+    e.preventDefault()
+    if (closingInProgress) return
+    closingInProgress = true
+
+    const finishClose = () => {
+      if (allowClose) return
+      allowClose = true
+      ipcMain.removeListener('window:confirm-close', onConfirm)
+      clearTimeout(fallbackTimer)
+      if (!win.isDestroyed()) win.close()
+    }
+
+    const onConfirm = () => finishClose()
+    const fallbackTimer = setTimeout(finishClose, 1200)
+    ipcMain.once('window:confirm-close', onConfirm)
+
+    try {
+      win.webContents.send('window:before-close')
+    } catch {
+      finishClose()
+    }
+  })
 
   win.on('closed', () => {
     if (saveBoundsTimer) clearTimeout(saveBoundsTimer)

@@ -43,6 +43,8 @@ export interface ComputePageTileOptions {
   maxDpr?: number
   /** Whether the target container is currently mounted/active (defaults to true) */
   enabled?: boolean
+  /** Optional scroll-idle settle delay (ms) before shifting a clipped tile — prevents mid-scroll 4K re-renders */
+  scrollDebounceMs?: number
 }
 
 const DEFAULT_FULL_PAGE_MAX_EDGE = 2560
@@ -225,6 +227,7 @@ export function usePageTileRect(
   const minDpr = options?.minDpr ?? 1.75
   const maxDpr = options?.maxDpr ?? 3
   const enabled = options?.enabled ?? true
+  const scrollDebounceMs = options?.scrollDebounceMs ?? 0
 
   const [tile, setTile] = useState<PageTileRect>(() =>
     computePageTileRect(pageWidth, pageHeight, null, null, null, {
@@ -304,7 +307,9 @@ export function usePageTileRect(
     if (!scrollEl) return
 
     let rafId: number | null = null
-    const scheduleUpdate = () => {
+    let debounceTimer: number | null = null
+
+    const runUpdate = () => {
       if (rafId !== null) return
       rafId = requestAnimationFrame(() => {
         rafId = null
@@ -312,16 +317,29 @@ export function usePageTileRect(
       })
     }
 
+    const scheduleUpdate = () => {
+      if (scrollDebounceMs > 0) {
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer)
+        debounceTimer = window.setTimeout(() => {
+          debounceTimer = null
+          runUpdate()
+        }, scrollDebounceMs)
+        return
+      }
+      runUpdate()
+    }
+
     scrollEl.addEventListener('scroll', scheduleUpdate, { passive: true })
-    const ro = new ResizeObserver(scheduleUpdate)
+    const ro = new ResizeObserver(runUpdate)
     ro.observe(scrollEl)
 
     return () => {
       scrollEl.removeEventListener('scroll', scheduleUpdate)
       ro.disconnect()
       if (rafId !== null) cancelAnimationFrame(rafId)
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer)
     }
-  }, [containerRef, enabled, needsClipping])
+  }, [containerRef, enabled, needsClipping, scrollDebounceMs])
 
   return tile
 }

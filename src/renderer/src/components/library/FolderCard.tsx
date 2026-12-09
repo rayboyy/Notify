@@ -48,7 +48,9 @@ export function FolderGraphic({
   const IconComp = getFolderIcon(icon)
 
   return (
-    <div className={`relative aspect-[1.24/1] select-none ${className}`}>
+    <div
+      className={`relative aspect-[1.24/1] select-none transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-1 group-hover:scale-[1.02] group-active:-translate-y-0.5 group-active:scale-[0.985] group-active:duration-100 ${className}`}
+    >
       {/* Back tab & folder shell */}
       <svg
         viewBox="0 0 140 112"
@@ -147,12 +149,12 @@ export function FolderCard({
           onOpen()
         }
       }}
-      className={`group relative flex cursor-pointer flex-col items-center rounded-2xl border p-4 transition-colors ${
+      className={`group relative flex cursor-pointer flex-col items-center rounded-[20px] border p-4 transition-[background-color,border-color] duration-200 ease-out ${
         dragOver
           ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]/40'
           : selected
             ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70'
-            : 'border-transparent bg-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
+            : 'border-transparent bg-transparent hover:bg-[color-mix(in_srgb,var(--text-primary)_4.5%,transparent)]'
       }`}
     >
       {/* Multi-select checkbox */}

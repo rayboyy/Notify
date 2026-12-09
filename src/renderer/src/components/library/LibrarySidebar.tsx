@@ -12,6 +12,9 @@ import {
 import { toast } from 'sonner'
 import { useLibraryStore } from '@renderer/stores/libraryStore'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
+import { useTabsStore } from '@renderer/stores/tabsStore'
+import { clearEditorVaultCaches } from '@renderer/stores/editorStore'
+import { clearAnnotationVaultCaches, useAnnotationStore } from '@renderer/stores/annotationStore'
 import { formatFileSize } from './libraryHelpers'
 
 export function LibrarySidebar() {
@@ -46,11 +49,15 @@ export function LibrarySidebar() {
   const handleSwitchVault = async () => {
     const picked = await window.notifyAPI.vault.pickFolder()
     if (!picked) return
+    await useAnnotationStore.getState().flushAllDirty()
     const res = await window.notifyAPI.vault.initVault(picked)
     if (!res.ok) {
       toast.error(res.error ?? 'Failed to open vault folder')
       return
     }
+    useTabsStore.getState().clearTabs()
+    clearEditorVaultCaches()
+    clearAnnotationVaultCaches()
     await load()
     await goHome()
     await refresh()
@@ -216,7 +223,8 @@ export function LibrarySidebar() {
           </div>
           {stats && (
             <p className="mt-1 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
-              {stats.folderCount} folders · {stats.totalPages} pages · {formatFileSize(stats.totalBytes)}
+              {stats.folderCount} {stats.folderCount === 1 ? 'folder' : 'folders'} · {stats.totalPages}{' '}
+              {stats.totalPages === 1 ? 'page' : 'pages'} · {formatFileSize(stats.totalBytes)}
             </p>
           )}
         </div>

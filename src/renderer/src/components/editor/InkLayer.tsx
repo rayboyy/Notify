@@ -180,8 +180,9 @@ export function InkLayer({
   const tile = usePageTileRect(layerRef, displayW, displayH, {
     fullPageMaxEdge: 2560,
     tileMaxEdge: 4096,
-    overscanPx: 220,
-    hysteresisPx: 48
+    overscanPx: 420,
+    hysteresisPx: 120,
+    scrollDebounceMs: 65
   })
   const tileRef = useRef(tile)
   tileRef.current = tile

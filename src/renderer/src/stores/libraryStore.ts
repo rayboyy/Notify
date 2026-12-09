@@ -13,6 +13,8 @@ export type LibraryNavMode = 'browse' | 'recent' | 'favorites' | 'flag' | 'tag' 
 export type LibrarySortBy = 'name' | 'modified' | 'created' | 'pages' | 'size'
 export type LibraryCardScale = 'sm' | 'md' | 'lg'
 
+let libraryRefreshSeq = 0
+
 export function folderKey(relPath: string): string {
   return `folder:${relPath}`
 }
@@ -118,6 +120,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   commandPaletteOpen: false,
 
   refresh: async () => {
+    const reqSeq = ++libraryRefreshSeq
     const state = get()
     set({ loading: true })
     try {
@@ -126,9 +129,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         window.notifyAPI.vault.getStats(),
         window.notifyAPI.fs.listTrash()
       ])
+      if (reqSeq !== libraryRefreshSeq) return
 
       if (state.navMode === 'browse') {
         const listing = await window.notifyAPI.fs.listDirectory(state.currentPath)
+        if (reqSeq !== libraryRefreshSeq) return
         set({
           folders: listing.folders,
           notebooks: listing.notebooks,
@@ -140,6 +145,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         })
       } else if (state.navMode === 'recent') {
         const notebooks = await window.notifyAPI.fs.listRecent(40)
+        if (reqSeq !== libraryRefreshSeq) return
         set({
           folders: [],
           notebooks,
@@ -151,6 +157,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         })
       } else if (state.navMode === 'favorites') {
         const notebooks = await window.notifyAPI.fs.listFavorites()
+        if (reqSeq !== libraryRefreshSeq) return
         set({
           folders: [],
           notebooks,
@@ -162,6 +169,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         })
       } else if (state.navMode === 'flag') {
         const notebooks = await window.notifyAPI.fs.listByFlag(state.activeFlag)
+        if (reqSeq !== libraryRefreshSeq) return
         set({
           folders: [],
           notebooks,
@@ -175,6 +183,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         const notebooks = state.activeTag
           ? await window.notifyAPI.fs.listByTag(state.activeTag)
           : []
+        if (reqSeq !== libraryRefreshSeq) return
         set({
           folders: [],
           notebooks,
@@ -197,6 +206,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         })
       }
     } catch (err) {
+      if (reqSeq !== libraryRefreshSeq) return
       set({ loading: false })
       toast.error('Failed to read local library', {
         description: err instanceof Error ? err.message : undefined

@@ -1,4 +1,5 @@
 import { app, dialog, ipcMain, shell } from 'electron'
+import { promises as fs } from 'fs'
 import { join, resolve } from 'path'
 import { z } from 'zod'
 import { AppSettingsPatchSchema } from '@shared/settingsSchema'
@@ -14,7 +15,7 @@ import { applyWindowAppearance, getMainWindow, getWindowState } from '../window'
 import { VaultService, type MoveItemRef } from '../storage/vaultService'
 import { AnnotationService } from '../storage/annotationService'
 import { VaultWatcher } from '../storage/watcher'
-import { resolveInsideVault } from '../storage/paths'
+import { assertInsideVault, resolveInsideVault } from '../storage/paths'
 import { exportAnnotatedPdf } from '../export/pdfExporter'
 import {
   exportFullVaultBackup,
@@ -172,16 +173,22 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('vault:reveal-in-explorer', async (_event, rawTarget: unknown): Promise<boolean> => {
     const target = NonEmptyString.parse(rawTarget)
-    // Allow either an absolute path (vault root) or a vault-relative path
+    const { vault } = requireVault()
     let absPath: string
     if (/^[a-zA-Z]:/.test(target) || target.startsWith('\\\\')) {
       absPath = resolve(target)
+      assertInsideVault(vault.vaultRoot, absPath)
     } else {
-      const { vault } = requireVault()
       absPath = resolveInsideVault(vault.vaultRoot, target)
     }
-    const err = await shell.openPath(absPath)
-    return err === ''
+    const stat = await fs.stat(absPath).catch(() => null)
+    if (!stat) return false
+    if (stat.isDirectory()) {
+      const err = await shell.openPath(absPath)
+      return err === ''
+    }
+    shell.showItemInFolder(absPath)
+    return true
   })
 
   ipcMain.handle('vault:get-stats', async () => {
@@ -267,10 +274,20 @@ export function registerIpcHandlers(): void {
     'fs:update-manifest',
     async (_e, relDir: unknown, notebookId: unknown, rawPatch: unknown) => {
       const { vault } = requireVault()
+      const parsedPatch = z.record(z.string(), z.unknown()).parse(rawPatch)
+      // Strip immutable identity/schema fields so IPC callers can never corrupt manifest identity
+      const {
+        id: _id,
+        kind: _kind,
+        sourceFingerprint: _fp,
+        createdAt: _createdAt,
+        schemaVersion: _sv,
+        ...safePatch
+      } = parsedPatch
       return vault.updateNotebookManifest(
         RelPathSchema.parse(relDir),
         NonEmptyString.parse(notebookId),
-        rawPatch as Record<string, unknown>
+        safePatch
       )
     }
   )

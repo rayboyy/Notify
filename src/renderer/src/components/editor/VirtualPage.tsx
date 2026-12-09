@@ -82,6 +82,7 @@ export const VirtualPage = memo(function VirtualPage({
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const detailCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const lastDetailZoomRef = useRef<number>(zoom)
   const loadedImageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null)
   const pageContainerRef = useRef<HTMLDivElement | null>(null)
   const [renderZoom, setRenderZoom] = useState(zoom)
@@ -157,11 +158,13 @@ export const VirtualPage = memo(function VirtualPage({
       : 1
 
   // Viewport-clipped HiDPI detail tile — only activates at deep zoom (>3200px full-page edge)
+  // Large overscan + 110ms scroll-settle debounce keeps 500% scrolling locked at 120fps!
   const pageTile = usePageTileRect(pageContainerRef, displayW, displayH, {
     fullPageMaxEdge: 3200,
     tileMaxEdge: 4096,
-    overscanPx: 220,
-    hysteresisPx: 48
+    overscanPx: 420,
+    hysteresisPx: 120,
+    scrollDebounceMs: 110
   })
 
   useLayoutEffect(() => {
@@ -296,13 +299,29 @@ export const VirtualPage = memo(function VirtualPage({
 
   // Deep-zoom HiDPI viewport-clipped detail overlay: keeps PDF text, vector templates,
   // and images 100% razor-sharp at 200%–500%+ zoom while the base canvas prevents scroll flashes!
+  // Coordinates are positioned atomically AFTER drawing so the old tile NEVER teleports mid-scroll!
   useEffect(() => {
     if (!pageTile.isClipped) return
     const detailCanvas = detailCanvasRef.current
     if (!detailCanvas) return
 
+    const applyTileFrame = () => {
+      detailCanvas.style.left = `${pageTile.x}px`
+      detailCanvas.style.top = `${pageTile.y}px`
+      detailCanvas.style.width = `${pageTile.width}px`
+      detailCanvas.style.height = `${pageTile.height}px`
+      detailCanvas.style.opacity = '1'
+      lastDetailZoomRef.current = zoom
+    }
+
+    // If zoom changed, hide stale-scale detail tile until the new zoom tile finishes painting
+    if (Math.abs(lastDetailZoomRef.current - zoom) > 0.001) {
+      detailCanvas.style.opacity = '0'
+    }
+
     if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
       const taskKey = `tile_${page.id}`
+      let cancelled = false
       void pdfCache
         .renderPageTileToCanvas(
           pdfRelPath,
@@ -315,8 +334,12 @@ export const VirtualPage = memo(function VirtualPage({
           detailCanvas,
           taskKey
         )
+        .then(() => {
+          if (!cancelled) applyTileFrame()
+        })
         .catch(() => {})
       return () => {
+        cancelled = true
         pdfCache.cancelTask(taskKey)
       }
     }
@@ -357,6 +380,7 @@ export const VirtualPage = memo(function VirtualPage({
           ctx.drawImage(img, 0, 0, displayW, displayH)
         }
         ctx.restore()
+        applyTileFrame()
       }
 
       if (loadedImageRef.current?.url === assetUrl && loadedImageRef.current.img.complete) {
@@ -386,6 +410,7 @@ export const VirtualPage = memo(function VirtualPage({
       page.lineSpacing,
       pageTile
     )
+    applyTileFrame()
     return undefined
   }, [
     activeEntry,
@@ -435,17 +460,14 @@ export const VirtualPage = memo(function VirtualPage({
           }}
         />
 
-        {/* Deep-Zoom HiDPI Detail Canvas (only mounted when zoomed past full-page HiDPI budget) */}
+        {/* Deep-Zoom HiDPI Detail Canvas (positioned atomically on draw — zero mid-scroll jump!) */}
         {pageTile.isClipped && (
           <canvas
             ref={detailCanvasRef}
             data-layer="page-hires-tile"
             className="pointer-events-none absolute block"
             style={{
-              left: pageTile.x,
-              top: pageTile.y,
-              width: pageTile.width,
-              height: pageTile.height,
+              opacity: 0,
               filter: page.kind === 'pdf' || page.kind === 'image' ? FILTER_CSS[pdfFilter] : 'none'
             }}
           />

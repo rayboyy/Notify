@@ -4,12 +4,15 @@ import { toast, Toaster } from 'sonner'
 import { THEME_META } from '@shared/settingsSchema'
 import { useSettingsStore } from './stores/settingsStore'
 import { useEditorStore } from './stores/editorStore'
+import { useLibraryStore } from './stores/libraryStore'
+import { useAnnotationStore } from './stores/annotationStore'
 import { Titlebar } from './components/chrome/Titlebar'
 import { OnboardingModal } from './components/chrome/OnboardingModal'
 import { LibraryWorkspace } from './components/library/LibraryWorkspace'
 import { EditorWorkspace } from './components/editor/EditorWorkspace'
 import { SettingsModal } from './components/settings/SettingsModal'
 import { ShortcutsModal } from './components/chrome/ShortcutsModal'
+import { CommandPalette } from './components/chrome/CommandPalette'
 
 export default function App() {
   const { settings, loaded, load } = useSettingsStore()
@@ -21,17 +24,45 @@ export default function App() {
     void load()
   }, [load])
 
-  // In-app update notifications (download & restart directly without reinstalling)
+  // Flush any pending unsaved annotations before Electron closes the window
+  useEffect(() => {
+    return window.notifyAPI.window.onBeforeClose(() => {
+      void useAnnotationStore
+        .getState()
+        .flushAllDirty()
+        .catch(() => {})
+        .finally(() => {
+          window.notifyAPI.window.confirmClose()
+        })
+    })
+  }, [])
+
+  // In-app update notifications (only shown when Settings modal is closed — never duplicates loaders!)
   const notifiedVersionRef = useRef<string | null>(null)
   const downloadedVersionRef = useRef<string | null>(null)
+  const settingsOpenRef = useRef(settingsOpen)
+  settingsOpenRef.current = settingsOpen
+
+  useEffect(() => {
+    if (settingsOpen) {
+      toast.dismiss('notify-app-update')
+    }
+  }, [settingsOpen])
+
   useEffect(() => {
     const handleUpdate = (u: import('@shared/types').UpdateState) => {
+      // Settings modal renders its own inline studio updater card — never show a second toast loader!
+      if (settingsOpenRef.current) {
+        toast.dismiss('notify-app-update')
+        return
+      }
+
       if (u.status === 'available' && u.availableVersion && notifiedVersionRef.current !== u.availableVersion) {
         notifiedVersionRef.current = u.availableVersion
-        toast.info(`Update v${u.availableVersion} available`, {
+        toast.info(`Notify v${u.availableVersion} available`, {
           id: 'notify-app-update',
-          duration: 15000,
-          description: 'Download and install directly inside Notify.',
+          duration: 12000,
+          description: 'Updates silently inside Notify — no installer wizard.',
           action: {
             label: 'Download',
             onClick: () => {
@@ -40,8 +71,9 @@ export default function App() {
           }
         })
       } else if (u.status === 'downloading') {
-        toast.loading(`Downloading update... ${u.progress}%`, {
-          id: 'notify-app-update'
+        toast.loading(`Downloading Notify v${u.availableVersion ?? ''} · ${u.progress}%`, {
+          id: 'notify-app-update',
+          description: 'Installing silently in the background once ready.'
         })
       } else if (
         u.status === 'downloaded' &&
@@ -49,17 +81,24 @@ export default function App() {
         downloadedVersionRef.current !== u.availableVersion
       ) {
         downloadedVersionRef.current = u.availableVersion
-        toast.success(`Update v${u.availableVersion} ready`, {
+        toast.success(`Notify v${u.availableVersion} ready`, {
           id: 'notify-app-update',
           duration: Infinity,
-          description: 'Restart Notify to apply the update.',
+          description: 'Restart to apply instantly — your notes stay untouched.',
           action: {
-            label: 'Restart & Update',
+            label: 'Restart & Apply',
             onClick: () => {
-              void window.notifyAPI.updater.installUpdate()
+              void useAnnotationStore
+                .getState()
+                .flushAllDirty()
+                .finally(() => {
+                  void window.notifyAPI.updater.installUpdate()
+                })
             }
           }
         })
+      } else if (u.status === 'not-available' || u.status === 'error') {
+        toast.dismiss('notify-app-update')
       }
     }
 
@@ -78,6 +117,10 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
         e.preventDefault()
         setShortcutsOpen((v) => !v)
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        const lib = useLibraryStore.getState()
+        lib.setCommandPaletteOpen(!lib.commandPaletteOpen)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -113,6 +156,24 @@ export default function App() {
           onOpenShortcuts={() => setShortcutsOpen(true)}
         />
         <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+        {activeDoc && !showOnboarding && (
+          <CommandPalette
+            onNewFolder={() => {
+              void useEditorStore.getState().closeDocument()
+            }}
+            onNewNotebook={() => {
+              void useEditorStore.getState().closeDocument()
+            }}
+            onImportPdfs={() => {
+              void useEditorStore.getState().closeDocument()
+            }}
+            onOpenNotebook={(id) => {
+              const found = useLibraryStore.getState().allNotebooks.find((n) => n.id === id)
+              if (found) void useEditorStore.getState().openDocument(found)
+            }}
+          />
+        )}
 
         <Toaster
           position="bottom-right"

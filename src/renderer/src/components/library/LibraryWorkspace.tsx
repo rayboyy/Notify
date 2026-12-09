@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { Dialog } from 'radix-ui'
 import { BookPlus, FileUp, FolderPlus, RotateCcw, Trash2 } from 'lucide-react'
 import type { LibraryFolderEntry, LibraryNotebookEntry, MoveItemRef } from '@shared/types'
 import {
@@ -75,6 +76,11 @@ export function LibraryWorkspace() {
   const [notebookModalOpen, setNotebookModalOpen] = useState(false)
   const [editingNotebook, setEditingNotebook] = useState<LibraryNotebookEntry | null>(null)
   const [moveTargets, setMoveTargets] = useState<MoveItemRef[] | null>(null)
+  const [confirmTrash, setConfirmTrash] = useState<
+    | { mode: 'empty' }
+    | { mode: 'single'; trashId: string; name: string }
+    | null
+  >(null)
 
   // External file drag-drop state
   const [externalDragOver, setExternalDragOver] = useState(false)
@@ -91,10 +97,7 @@ export function LibraryWorkspace() {
   // Global keyboard & mouse side-button shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setCommandPaletteOpen(true)
-      } else if (e.altKey && e.key === 'ArrowLeft') {
+      if (e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault()
         void goBack()
       } else if (e.altKey && e.key === 'ArrowRight') {
@@ -296,8 +299,8 @@ export function LibraryWorkspace() {
                   {trashItems.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void emptyTrash()}
-                      className="flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12px] font-semibold text-rose-400 transition-colors hover:bg-rose-500/20"
+                      onClick={() => setConfirmTrash({ mode: 'empty' })}
+                      className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12px] font-semibold text-rose-400 transition-colors hover:bg-rose-500/20"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Empty Trash
@@ -343,8 +346,10 @@ export function LibraryWorkspace() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void deleteTrashItem(item.trashId)}
-                            className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
+                            onClick={() =>
+                              setConfirmTrash({ mode: 'single', trashId: item.trashId, name: item.name })
+                            }
+                            className="cursor-pointer rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15"
                             title="Delete Permanently"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -445,7 +450,7 @@ export function LibraryWorkspace() {
                     onToggleSelect={toggleSelectKey}
                   />
                 ) : (
-                  <div className={`grid gap-2 ${GRID_COLUMNS[cardScale]}`}>
+                  <div className={`grid items-end gap-2 ${GRID_COLUMNS[cardScale]}`}>
                     {visibleFolders.map((folder, idx) => {
                       const key = folderKey(folder.relPath)
                       return (
@@ -654,6 +659,58 @@ export function LibraryWorkspace() {
           }
         }}
       />
+
+      <Dialog.Root
+        open={confirmTrash !== null}
+        onOpenChange={(o) => {
+          if (!o) setConfirmTrash(null)
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+          <Dialog.Content asChild>
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <div className="notify-material w-full max-w-[380px] rounded-2xl p-5 shadow-2xl outline-none">
+                <Dialog.Title className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  {confirmTrash?.mode === 'empty'
+                    ? 'Empty Trash permanently?'
+                    : 'Delete permanently?'}
+                </Dialog.Title>
+                <Dialog.Description className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                  {confirmTrash?.mode === 'empty'
+                    ? `All ${trashItems.length} ${trashItems.length === 1 ? 'item' : 'items'} in Trash will be permanently removed from disk. This cannot be undone.`
+                    : `"${confirmTrash?.name ?? ''}" will be permanently removed from disk. This cannot be undone.`}
+                </Dialog.Description>
+                <div className="mt-5 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmTrash(null)}
+                    className="cursor-pointer rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 text-[12px] font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const action = confirmTrash
+                      setConfirmTrash(null)
+                      if (!action) return
+                      if (action.mode === 'empty') {
+                        void emptyTrash()
+                      } else {
+                        void deleteTrashItem(action.trashId)
+                      }
+                    }}
+                    className="cursor-pointer rounded-xl bg-rose-600 px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-rose-500"
+                  >
+                    {confirmTrash?.mode === 'empty' ? 'Empty Trash' : 'Delete Permanently'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <CommandPalette
         onNewFolder={openCreateFolder}

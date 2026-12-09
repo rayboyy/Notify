@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateState } from '@shared/types'
+import { markForceClosing } from './window'
 
 let state: UpdateState = {
   status: 'idle',
@@ -115,7 +116,10 @@ export function initAutoUpdater(): void {
 
   ipcMain.handle('updater:install', () => {
     if (!app.isPackaged) return
-    autoUpdater.quitAndInstall(false, true)
+    // Allow immediate window teardown (renderer already flushes dirty pages before calling installUpdate)
+    markForceClosing()
+    // isSilent = true (no NSIS uninstall/setup wizard), isForceRunAfter = true (auto-relaunch updated app)
+    autoUpdater.quitAndInstall(true, true)
   })
 
   // Quiet background check 4 seconds after launch in packaged builds
