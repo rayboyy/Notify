@@ -27,6 +27,7 @@ import {
   Undo2
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { getEffectivePageDimensions } from '@shared/pageDimensions'
 import { SHAPE_LIST } from '@renderer/lib/shapeEngine'
 import {
   MAX_PINNED_COLORS,
@@ -366,9 +367,7 @@ export function FloatingToolbar() {
         ext
       )
       const id = `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-      const rotated = currentPage.rotation === 90 || currentPage.rotation === 270
-      const pageW = rotated ? currentPage.height : currentPage.width
-      const pageH = rotated ? currentPage.width : currentPage.height
+      const { width: pageW, height: pageH } = getEffectivePageDimensions(currentPage)
       const centeredX = Math.max(16, Math.round((pageW - w) / 2))
       const centeredY = Math.max(16, Math.round((pageH - h) / 2))
       mutatePage(currentPage.id, (prev) => ({
@@ -761,7 +760,7 @@ export function FloatingToolbar() {
         <span className="mx-1.5 h-6 w-px shrink-0 bg-[var(--border-subtle)]" />
 
         {/* Pinned Color Swatches Rack (Rounded checkerboard-framed squares for Shapes; circles for Pen/HL) */}
-        <div className="flex min-w-0 items-center gap-2 overflow-x-auto px-1">
+        <div className="flex shrink-0 items-center gap-2 overflow-visible px-1 py-1">
           {colorSwatches.slice(0, MAX_PINNED_COLORS).map((hex, idx) => {
             const active = currentColor.toLowerCase() === hex.toLowerCase()
             const light = isLightHex(hex)

@@ -4,7 +4,9 @@ import { Bookmark, Camera, ChevronDown, Copy, FilePlus2, Flag, RotateCw, Trash2 
 import { toast } from 'sonner'
 import type { PageRef, RevisionFlag } from '@shared/schemas'
 import { NOTIFY_INTERNAL_DIR } from '@shared/constants'
+import { getEffectivePageDimensions } from '@shared/pageDimensions'
 import { pdfCache } from '@renderer/lib/pdfCache'
+import { scrollState } from '@renderer/lib/scrollState'
 import { renderPaperTemplate } from '@renderer/lib/templates'
 import { drawStrokeOnContext } from '@renderer/lib/inkEngine'
 import { drawShapeOnContext } from '@renderer/lib/shapeEngine'
@@ -24,12 +26,6 @@ interface VirtualPageProps {
   zoom: number
   pdfFilter: PdfEyeCareFilter
   canDelete: boolean
-  onDuplicate: () => void
-  onInsertBelow: () => void
-  onToggleBookmark: () => void
-  onCycleFlag: (next: RevisionFlag) => void
-  onRotate: () => void
-  onDelete: () => void
 }
 
 const NEXT_FLAG: Record<RevisionFlag, RevisionFlag> = {
@@ -52,19 +48,7 @@ const FILTER_CSS: Record<PdfEyeCareFilter, string> = {
   comfort: 'brightness(0.88) contrast(0.92)'
 }
 
-export function getEffectivePageDimensions(page: PageRef): { width: number; height: number } {
-  const rotated = page.rotation === 90 || page.rotation === 270
-  const rawW = rotated ? page.height : page.width
-  const rawH = rotated ? page.width : page.height
-
-  // Auto-normalize tiny PDF pages (e.g., index cards / receipts) up to a comfortable min width
-  const minWidth = 360
-  if (rawW < minWidth) {
-    const boost = minWidth / rawW
-    return { width: Math.round(rawW * boost), height: Math.round(rawH * boost) }
-  }
-  return { width: rawW, height: rawH }
-}
+export { getEffectivePageDimensions }
 
 export const VirtualPage = memo(function VirtualPage({
   page,
@@ -72,13 +56,7 @@ export const VirtualPage = memo(function VirtualPage({
   pdfRelPath,
   zoom,
   pdfFilter,
-  canDelete,
-  onDuplicate,
-  onInsertBelow,
-  onToggleBookmark,
-  onCycleFlag,
-  onRotate,
-  onDelete
+  canDelete
 }: VirtualPageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const detailCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -89,7 +67,20 @@ export const VirtualPage = memo(function VirtualPage({
   const isCurrentPage = useEditorStore((s) => s.currentPageIndex === pageIndex)
   const isHighlighted = useEditorStore((s) => s.highlightedPageId === page.id)
   const activeEntry = useEditorStore((s) => s.activeDoc?.entry)
+  const hasPageObjects = useAnnotationStore((s) => {
+    const p = s.pages[page.id]
+    return Boolean(
+      p &&
+        (p.images.length > 0 ||
+          p.textBoxes.length > 0 ||
+          p.mathBoxes.length > 0 ||
+          p.stickyNotes.length > 0 ||
+          p.audioPins.length > 0)
+    )
+  })
   const [pulseHighlight, setPulseHighlight] = useState(false)
+  const [isLoadingPage, setIsLoadingPage] = useState(page.kind === 'pdf' || page.kind === 'image')
+  const hasPaintedRef = useRef(page.kind === 'template')
 
   useEffect(() => {
     if (!isHighlighted) return
@@ -152,10 +143,7 @@ export const VirtualPage = memo(function VirtualPage({
   const eff = getEffectivePageDimensions(page)
   const displayW = Math.max(1, Math.round(eff.width * zoom))
   const displayH = Math.max(1, Math.round(eff.height * zoom))
-  const boostFactor =
-    (page.rotation === 90 || page.rotation === 270 ? page.height : page.width) < 360
-      ? eff.width / (page.rotation === 90 || page.rotation === 270 ? page.height : page.width)
-      : 1
+  const pdfScaleFactor = eff.scale
 
   // Viewport-clipped HiDPI detail tile — only activates at deep zoom (>3200px full-page edge)
   // Large overscan + 110ms scroll-settle debounce keeps 500% scrolling locked at 120fps!
@@ -172,8 +160,8 @@ export const VirtualPage = memo(function VirtualPage({
     if (!canvas) return
 
     if (page.kind === 'pdf' && pdfRelPath && typeof page.pdfPageIndex === 'number') {
-      const targetScale = renderZoom * boostFactor
-      // Synchronous cache-hit blit: paints cached PDF pages BEFORE frame 1 (zero white flash on tab switch!)
+      const targetScale = renderZoom * pdfScaleFactor
+      // 1. Exact synchronous cache-hit blit before frame 1 (zero white flash, zero animation delay!)
       if (
         pdfCache.drawCachedPageSync(
           pdfRelPath,
@@ -185,15 +173,43 @@ export const VirtualPage = memo(function VirtualPage({
       ) {
         canvas.style.width = '100%'
         canvas.style.height = '100%'
+        hasPaintedRef.current = true
+        setIsLoadingPage(false)
         return undefined
       }
 
+      // 2. Nearest-scale synchronous fallback (shows cached preview immediately while exact zoom renders)
+      const hadNearest = pdfCache.drawNearestCachedPageSync(
+        pdfRelPath,
+        page.pdfPageIndex,
+        targetScale,
+        page.rotation,
+        canvas
+      )
+      if (hadNearest) {
+        canvas.style.width = '100%'
+        canvas.style.height = '100%'
+        hasPaintedRef.current = true
+        setIsLoadingPage(false)
+      }
+
       const taskKey = `slot_${page.id}`
+      const priority = isCurrentPage ? 0 : 1
       let cancelled = false
-      // Tiny 45ms defer on uncached PDF renders so rapid flinging across 50+ pages never chokes CPU/GPU!
-      const deferMs = isCurrentPage ? 16 : 48
-      const timerId = window.setTimeout(() => {
-        if (cancelled) return
+      let timerId: number | null = null
+      let unsubIdle: (() => void) | null = null
+      let started = false
+
+      const startRender = () => {
+        if (cancelled || started) return
+        started = true
+        if (timerId !== null) {
+          window.clearTimeout(timerId)
+          timerId = null
+        }
+        unsubIdle?.()
+        unsubIdle = null
+
         void pdfCache
           .renderPageToCanvas(
             pdfRelPath,
@@ -201,20 +217,48 @@ export const VirtualPage = memo(function VirtualPage({
             targetScale,
             page.rotation,
             canvas,
-            taskKey
+            taskKey,
+            priority
           )
-          .then(() => {
-            if (!cancelled && canvas) {
+          .then((dims) => {
+            if (!cancelled && canvas && dims && dims.width > 0) {
               canvas.style.width = '100%'
               canvas.style.height = '100%'
+              const wasFirstPaint = !hasPaintedRef.current
+              hasPaintedRef.current = true
+              setIsLoadingPage(false)
+              if (wasFirstPaint) {
+                canvas.classList.remove('notify-page-reveal')
+                void canvas.offsetWidth
+                canvas.classList.add('notify-page-reveal')
+              }
             }
           })
-          .catch(() => {})
-      }, deferMs)
+          .catch((err) => {
+            if (err && (err as { name?: string }).name !== 'RenderingCancelledException') {
+              console.error('[VirtualPage] PDF render error:', err)
+            }
+          })
+      }
+
+      // During rapid flings, defer briefly (55ms) or until scroll settles so pages flying past
+      // don't clog the render queue, while guaranteeing every resting page renders promptly!
+      if (scrollState.isFastScrolling()) {
+        unsubIdle = scrollState.onScrollIdle(startRender)
+        timerId = window.setTimeout(startRender, 120)
+      } else {
+        const deferMs = isCurrentPage ? 0 : 16
+        if (deferMs === 0) {
+          startRender()
+        } else {
+          timerId = window.setTimeout(startRender, deferMs)
+        }
+      }
 
       return () => {
         cancelled = true
-        window.clearTimeout(timerId)
+        if (timerId !== null) window.clearTimeout(timerId)
+        unsubIdle?.()
         pdfCache.cancelTask(taskKey)
       }
     }
@@ -257,6 +301,14 @@ export const VirtualPage = memo(function VirtualPage({
             ctx.drawImage(img, 0, 0, targetW, targetH)
           }
           ctx.restore()
+          const wasFirstPaint = !hasPaintedRef.current
+          hasPaintedRef.current = true
+          setIsLoadingPage(false)
+          if (wasFirstPaint) {
+            canvas.classList.remove('notify-page-reveal')
+            void canvas.offsetWidth
+            canvas.classList.add('notify-page-reveal')
+          }
         }
       }
       img.src = assetUrl
@@ -281,7 +333,6 @@ export const VirtualPage = memo(function VirtualPage({
     return undefined
   }, [
     activeEntry,
-    boostFactor,
     eff.height,
     eff.width,
     page.id,
@@ -294,6 +345,7 @@ export const VirtualPage = memo(function VirtualPage({
     page.rotation,
     page.template,
     pdfRelPath,
+    pdfScaleFactor,
     renderZoom
   ])
 
@@ -326,7 +378,7 @@ export const VirtualPage = memo(function VirtualPage({
         .renderPageTileToCanvas(
           pdfRelPath,
           page.pdfPageIndex,
-          zoom * boostFactor,
+          zoom * pdfScaleFactor,
           page.rotation,
           displayW,
           displayH,
@@ -414,7 +466,6 @@ export const VirtualPage = memo(function VirtualPage({
     return undefined
   }, [
     activeEntry,
-    boostFactor,
     displayH,
     displayW,
     eff.height,
@@ -430,6 +481,7 @@ export const VirtualPage = memo(function VirtualPage({
     page.template,
     pageTile,
     pdfRelPath,
+    pdfScaleFactor,
     zoom
   ])
 
@@ -452,6 +504,13 @@ export const VirtualPage = memo(function VirtualPage({
           backgroundColor: page.kind === 'pdf' || page.kind === 'image' ? '#ffffff' : page.paperColor || '#1b1b22'
         }}
       >
+        {isLoadingPage && (page.kind === 'pdf' || page.kind === 'image') && (
+          <div
+            aria-hidden="true"
+            className="notify-page-shimmer pointer-events-none absolute inset-0 overflow-hidden bg-[var(--bg-surface)]/40"
+          />
+        )}
+
         <canvas
           ref={canvasRef}
           className="block h-full w-full"
@@ -473,8 +532,8 @@ export const VirtualPage = memo(function VirtualPage({
           />
         )}
 
-        {/* Layer 1b: Placed Images (sit BELOW InkLayer when writing so ink flows cleanly ABOVE images; elevate in Select/Lasso mode) */}
-        {activeEntry && (
+        {/* Layer 1b: Placed Images (only mounted when page is active or has objects/annotations) */}
+        {activeEntry && (hasPageObjects || page.hasAnnotations || isCurrentPage) && (
           <ObjectsLayer
             pageId={page.id}
             relDir={activeEntry.relDir}
@@ -492,10 +551,11 @@ export const VirtualPage = memo(function VirtualPage({
           heightPt={eff.height}
           zoom={zoom}
           isDarkPaper={isDarkPaper}
+          hasSavedAnnotations={page.hasAnnotations}
         />
 
-        {/* Layer 4: Foreground Interactive Objects (Text, Math, Sticky Notes, Voice Notes) */}
-        {activeEntry && (
+        {/* Layer 4: Foreground Interactive Objects (only mounted when page is active or has objects/annotations) */}
+        {activeEntry && (hasPageObjects || page.hasAnnotations || isCurrentPage) && (
           <ObjectsLayer
             pageId={page.id}
             relDir={activeEntry.relDir}
@@ -545,7 +605,7 @@ export const VirtualPage = memo(function VirtualPage({
               className="notify-material notify-menu-animated z-50 min-w-[196px] rounded-xl p-1.5 text-[12.5px] text-[var(--text-primary)] outline-none"
             >
               <DropdownMenu.Item
-                onSelect={onToggleBookmark}
+                onSelect={() => void useEditorStore.getState().toggleBookmark(page.id)}
                 className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <span className="flex items-center gap-2.5">
@@ -560,7 +620,7 @@ export const VirtualPage = memo(function VirtualPage({
               </DropdownMenu.Item>
 
               <DropdownMenu.Item
-                onSelect={() => onCycleFlag(NEXT_FLAG[page.flag])}
+                onSelect={() => void useEditorStore.getState().setPageFlag(page.id, NEXT_FLAG[page.flag])}
                 className="flex cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <span className="flex items-center gap-2.5">
@@ -594,7 +654,7 @@ export const VirtualPage = memo(function VirtualPage({
               </DropdownMenu.Item>
 
               <DropdownMenu.Item
-                onSelect={onRotate}
+                onSelect={() => void useEditorStore.getState().rotatePage(page.id, 90)}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <RotateCw className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
@@ -602,7 +662,7 @@ export const VirtualPage = memo(function VirtualPage({
               </DropdownMenu.Item>
 
               <DropdownMenu.Item
-                onSelect={onDuplicate}
+                onSelect={() => void useEditorStore.getState().duplicatePage(pageIndex)}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <Copy className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
@@ -610,7 +670,7 @@ export const VirtualPage = memo(function VirtualPage({
               </DropdownMenu.Item>
 
               <DropdownMenu.Item
-                onSelect={onInsertBelow}
+                onSelect={() => void useEditorStore.getState().insertTemplatePage(pageIndex)}
                 className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-hover)]"
               >
                 <FilePlus2 className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.85} />
@@ -621,7 +681,7 @@ export const VirtualPage = memo(function VirtualPage({
                 <>
                   <DropdownMenu.Separator className="my-1 h-px bg-[var(--border-subtle)]" />
                   <DropdownMenu.Item
-                    onSelect={onDelete}
+                    onSelect={() => void useEditorStore.getState().deletePage(page.id)}
                     className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-rose-500 outline-none transition-colors hover:bg-rose-500/15 focus:bg-rose-500/15"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.85} />

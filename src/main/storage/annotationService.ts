@@ -115,6 +115,12 @@ export class AnnotationService {
 
   async saveCoverThumb(relDir: string, notebookId: string, webpBytes: Uint8Array): Promise<void> {
     const sidecar = this.vault.getItemSidecarDir(relDir, notebookId)
+    // Never resurrect a deleted/moved sidecar folder with an orphan cover-thumb
+    const hasManifest = await fs
+      .access(join(sidecar, 'manifest.json'))
+      .then(() => true)
+      .catch(() => false)
+    if (!hasManifest) return
     await atomicWriteFile(join(sidecar, 'cover-thumb.webp'), Buffer.from(webpBytes))
   }
 
@@ -125,6 +131,11 @@ export class AnnotationService {
     webpBytes: Uint8Array
   ): Promise<void> {
     const sidecar = this.vault.getItemSidecarDir(relDir, notebookId)
+    const hasManifest = await fs
+      .access(join(sidecar, 'manifest.json'))
+      .then(() => true)
+      .catch(() => false)
+    if (!hasManifest) return
     const filePath = join(sidecar, 'cache', `${sanitizeWindowsName(pageId)}.webp`)
     await atomicWriteFile(filePath, Buffer.from(webpBytes))
   }

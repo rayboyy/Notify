@@ -1,11 +1,22 @@
 import { protocol } from 'electron'
 import { createReadStream, promises as fs } from 'fs'
-import { extname } from 'path'
+import { dirname, extname, join, resolve } from 'path'
 import { Readable } from 'stream'
 import { resolveInsideVault } from './storage/paths'
 
+const PDFJS_DIST_ROOT = dirname(require.resolve('pdfjs-dist/package.json'))
+const PDFJS_ALLOWED_SUBDIRS = new Set(['wasm', 'cmaps', 'standard_fonts', 'iccs'])
+
 const MIME_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
+  '.wasm': 'application/wasm',
+  '.js': 'application/javascript',
+  '.mjs': 'application/javascript',
+  '.bcmap': 'application/octet-stream',
+  '.icc': 'application/octet-stream',
+  '.pfb': 'application/octet-stream',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
   '.webp': 'image/webp',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -45,6 +56,31 @@ export function registerVaultProtocolHandler(getVaultRoot: () => string | null):
 
     try {
       const url = new URL(request.url)
+
+      // Serve PDF.js v6 WASM decoders (JPEG2000/OpenJPEG, JBIG2, QCMS), cMaps, standard fonts & ICC profiles
+      // so scanned textbooks, JPX/JBIG2 PDFs, and CJK/custom-font PDFs never render blank!
+      if (url.hostname === 'pdfjs') {
+        const rel = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+        const firstSeg = rel.split('/')[0]
+        if (!PDFJS_ALLOWED_SUBDIRS.has(firstSeg)) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        const absAsset = resolve(join(PDFJS_DIST_ROOT, rel))
+        if (!absAsset.startsWith(PDFJS_DIST_ROOT)) {
+          return new Response('Forbidden', { status: 403 })
+        }
+        const bytes = await fs.readFile(absAsset)
+        const mime = MIME_TYPES[extname(absAsset).toLowerCase()] ?? 'application/octet-stream'
+        return new Response(new Uint8Array(bytes), {
+          status: 200,
+          headers: {
+            'Content-Type': mime,
+            'Content-Length': String(bytes.byteLength),
+            'Cache-Control': 'public, max-age=31536000, immutable'
+          }
+        })
+      }
+
       const encodedRel = url.pathname.replace(/^\/+/, '')
       const relPath = decodeURIComponent(encodedRel)
       const absPath = resolveInsideVault(vaultRoot, relPath)

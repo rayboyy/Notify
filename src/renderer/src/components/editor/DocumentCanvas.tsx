@@ -11,6 +11,8 @@ import {
 } from '@renderer/stores/editorStore'
 import { useToolStore } from '@renderer/stores/toolStore'
 import { EASE_OUT_EXPO, SPRING_SNAPPY, TRANSITION_VIEW } from '@renderer/lib/motion'
+import { pdfCache } from '@renderer/lib/pdfCache'
+import { scrollState } from '@renderer/lib/scrollState'
 import type { PageRef } from '@shared/schemas'
 import { getEffectivePageDimensions, VirtualPage } from './VirtualPage'
 
@@ -46,12 +48,6 @@ export function DocumentCanvas() {
   const setVisualZoom = useEditorStore((s) => s.setVisualZoom)
   const requestSmoothZoom = useEditorStore((s) => s.requestSmoothZoom)
   const zoomBy = useEditorStore((s) => s.zoomBy)
-  const insertTemplatePage = useEditorStore((s) => s.insertTemplatePage)
-  const duplicatePage = useEditorStore((s) => s.duplicatePage)
-  const toggleBookmark = useEditorStore((s) => s.toggleBookmark)
-  const setPageFlag = useEditorStore((s) => s.setPageFlag)
-  const rotatePage = useEditorStore((s) => s.rotatePage)
-  const deletePage = useEditorStore((s) => s.deletePage)
 
   const activeTool = useToolStore((s) => s.activeTool)
   const toolbarDock = useToolStore((s) => s.toolbarDock)
@@ -113,10 +109,15 @@ export function DocumentCanvas() {
     // Suppress fit-page/fit-width auto-zoom & horizontal re-centering while Hide/Show animates
     chromeTransitionUntilRef.current = performance.now() + 420
   }
-  const lastCenteredWidthRef = useRef(1000)
   const panMomentumRafRef = useRef<number | null>(null)
   const smoothScrollRafRef = useRef<number | null>(null)
   const scrollEventRafRef = useRef<number | null>(null)
+  const lastPageIdxUpdateRef = useRef(0)
+  // Center-relative horizontal pan offset (px). Always 0 unless the user explicitly pans left/right!
+  const userPanOffsetXRef = useRef(0)
+  const programmaticScrollLeftUntilRef = useRef(0)
+  const lastCenteredDocIdRef = useRef<string | null>(null)
+  const lastCenteredLayoutRef = useRef(layoutMode)
   const wheelSmoothRef = useRef<{
     active: boolean
     rafId: number | null
@@ -184,25 +185,23 @@ export function DocumentCanvas() {
     return () => ro.disconnect()
   }, [])
 
-  // Keep page horizontally centered on document open, layout/lock switch, or meaningful viewport resize
-  // (ignores tiny <20px scrollbar toggles, Hide/Show chrome animations & docs with restored scroll positions!)
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || zoomAnimRef.current.active) return
-    if (performance.now() < chromeTransitionUntilRef.current) return
-    if (activeDoc?.entry.id && getDocScrollPosition(activeDoc.entry.id)) return
-    const widthDelta = Math.abs(viewportSize.width - lastCenteredWidthRef.current)
-    const isWidthOnlyJitter = widthDelta > 0 && widthDelta < 20
-    if (isWidthOnlyJitter) return
-    lastCenteredWidthRef.current = viewportSize.width
-    requestAnimationFrame(() => {
-      if (el.scrollWidth > el.clientWidth) {
-        el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) / 2)
-      } else {
-        el.scrollLeft = 0
-      }
-    })
-  }, [activeDoc?.entry.id, layoutMode, panningLock, viewportSize.width])
+  // Helper: synchronously set el.scrollLeft relative to exact horizontal center (never triggers user-pan drift!)
+  const applyCenteredScrollLeft = useCallback((el: HTMLElement, offsetX: number) => {
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+    const centerLeft = Math.round(maxLeft / 2)
+    const targetLeft = Math.max(0, Math.min(maxLeft, centerLeft + Math.round(offsetX)))
+    programmaticScrollLeftUntilRef.current = performance.now() + 80
+    if (el.scrollLeft !== targetLeft) {
+      el.scrollLeft = targetLeft
+    }
+  }, [])
+
+  // Helper: record user's explicit center-relative horizontal offset after cursor pan or horizontal scroll
+  const recordUserPanOffsetX = useCallback((el: HTMLElement) => {
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth)
+    const centerLeft = Math.round(maxLeft / 2)
+    userPanOffsetXRef.current = Math.round(el.scrollLeft - centerLeft)
+  }, [])
 
   // Auto-calculate zoom when Fit Width or Fit Page is active (including exact 2-page rectangular spreads!)
   useEffect(() => {
@@ -234,7 +233,7 @@ export function DocumentCanvas() {
 
     if (zoomMode === 'fit-width') {
       const targetW = Math.max(240, viewportSize.width - padX)
-      const computed = Math.min(2.4, Math.max(0.28, targetW / totalW))
+      const computed = Math.min(2.4, Math.max(0.25, targetW / totalW))
       if (isInitialDocFit) {
         setZoom(computed, 'fit-width')
       } else if (Math.abs(computed - committedZoomRef.current) > 0.02) {
@@ -243,7 +242,7 @@ export function DocumentCanvas() {
     } else if (zoomMode === 'fit-page') {
       const targetW = Math.max(240, viewportSize.width - padX)
       const targetH = Math.max(240, viewportSize.height - padY)
-      const computed = Math.min(2.4, Math.max(0.28, Math.min(targetW / totalW, targetH / maxH)))
+      const computed = Math.min(2.4, Math.max(0.25, Math.min(targetW / totalW, targetH / maxH)))
       if (isInitialDocFit) {
         setZoom(computed, 'fit-page')
       } else if (Math.abs(computed - committedZoomRef.current) > 0.02) {
@@ -274,21 +273,28 @@ export function DocumentCanvas() {
       for (let i = from; i <= to; i++) set.add(i)
       return Array.from(set).sort((a, b) => a - b)
     },
-    overscan: 3
+    overscan: 2
   })
+
+  // Memoize widest logical page once per document so getVerticalContentWidth is O(1) even for 2,000+ pages
+  const maxEffectivePageWidth = useMemo(() => {
+    let max = 0
+    for (let i = 0; i < pages.length; i++) {
+      const w = getEffectivePageDimensions(pages[i]).width
+      if (w > max) max = w
+    }
+    return max
+  }, [pages])
 
   // Helper: exact deterministic vertical layout width for any zoom level
   const getVerticalContentWidth = useCallback(
     (z: number) => {
-      const maxW = pages.reduce((max, p) => {
-        const eff = getEffectivePageDimensions(p)
-        return Math.max(max, Math.round(eff.width * z))
-      }, 0)
+      const maxW = Math.round(maxEffectivePageWidth * z)
       return panningLock
         ? Math.max(viewportSize.width, maxW + 96)
         : Math.max(viewportSize.width + 360, 1200, maxW + 160)
     },
-    [pages, panningLock, viewportSize.width]
+    [maxEffectivePageWidth, panningLock, viewportSize.width]
   )
 
   // Exact deterministic per-page Y offsets & total vertical height at current zoom (available on render 1, never stale!)
@@ -321,15 +327,10 @@ export function DocumentCanvas() {
 
     if (anchor && el && Math.abs(zoom - anchor.targetZoom) <= 0.002) {
       if (layoutMode === 'vertical' && pages[anchor.pageIndex]) {
-        // Pure-math exact position of anchor.pageIndex at the new zoom.
+        // Pure-math exact position of anchor.pageIndex at the new zoom (O(1) via precomputed pageOffsets!).
         // Because the DOM container ALREADY uses exact `totalVerticalHeight` on this render,
         // setting el.scrollTop BEFORE virtualizer.measure() is NEVER clamped and NEVER jumps pages!
-        const gap = pageGapAtZoom(zoom)
-        let pageTopY = topClearance
-        for (let i = 0; i < anchor.pageIndex; i++) {
-          const eff = getEffectivePageDimensions(pages[i])
-          pageTopY += Math.round(eff.height * zoom) + gap
-        }
+        const pageTopY = topClearance + (pageOffsets[anchor.pageIndex] ?? 0)
         const targetEff = getEffectivePageDimensions(pages[anchor.pageIndex])
         const pageW = Math.round(targetEff.width * zoom)
         const pageH = Math.round(targetEff.height * zoom)
@@ -339,7 +340,17 @@ export function DocumentCanvas() {
         const targetContentX = pageLeftX + anchor.localRatioX * pageW
         const targetContentY = pageTopY + anchor.localRatioY * pageH
 
-        el.scrollLeft = Math.max(0, targetContentX - anchor.vpX)
+        const maxLeft = Math.max(0, contentW - el.clientWidth)
+        const centerLeft = Math.round(maxLeft / 2)
+        if (panningLock || Math.abs(userPanOffsetXRef.current) < 2) {
+          userPanOffsetXRef.current = 0
+          programmaticScrollLeftUntilRef.current = performance.now() + 80
+          el.scrollLeft = centerLeft
+        } else {
+          programmaticScrollLeftUntilRef.current = performance.now() + 80
+          el.scrollLeft = Math.max(0, Math.min(maxLeft, targetContentX - anchor.vpX))
+          userPanOffsetXRef.current = Math.round(el.scrollLeft - centerLeft)
+        }
         el.scrollTop = Math.max(0, targetContentY - anchor.vpY)
         lastMeasuredZoomRef.current = zoom
         lastMeasuredPagesRef.current = pages
@@ -360,7 +371,14 @@ export function DocumentCanvas() {
         const newRect = pageEl.getBoundingClientRect()
         const targetClientX = newRect.left + anchor.localRatioX * newRect.width
         const targetClientY = newRect.top + anchor.localRatioY * newRect.height
-        el.scrollLeft += targetClientX - anchor.vpClientX
+        if (panningLock || Math.abs(userPanOffsetXRef.current) < 2) {
+          userPanOffsetXRef.current = 0
+          applyCenteredScrollLeft(el, 0)
+        } else {
+          programmaticScrollLeftUntilRef.current = performance.now() + 80
+          el.scrollLeft += targetClientX - anchor.vpClientX
+          recordUserPanOffsetX(el)
+        }
         el.scrollTop += targetClientY - anchor.vpClientY
       }
       pendingCommitAnchorRef.current = null
@@ -375,7 +393,30 @@ export function DocumentCanvas() {
       lastMeasuredPagesRef.current = pages
       virtualizer.measure()
     }
-  }, [activeDoc, getVerticalContentWidth, layoutMode, pages, setCurrentPageIndex, topClearance, virtualizer, zoom])
+  }, [activeDoc, applyCenteredScrollLeft, getVerticalContentWidth, layoutMode, pageOffsets, pages, panningLock, recordUserPanOffsetX, setCurrentPageIndex, topClearance, virtualizer, zoom])
+
+  const verticalContentWidth = getVerticalContentWidth(zoom)
+
+  // Deterministic pre-paint Center-Relative Panning:
+  // Keeps the page dead-center synchronously BEFORE browser paint whenever panning is locked/unlocked,
+  // content width changes, layout switches, or viewport resizes. Only shifts off-center when the user
+  // explicitly pans horizontally with their cursor!
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || zoomAnimRef.current.active) return
+
+    const docId = activeDoc?.entry.id ?? null
+    const docChanged = lastCenteredDocIdRef.current !== docId
+    const layoutChanged = lastCenteredLayoutRef.current !== layoutMode
+    lastCenteredDocIdRef.current = docId
+    lastCenteredLayoutRef.current = layoutMode
+
+    if (docChanged || layoutChanged || panningLock) {
+      userPanOffsetXRef.current = 0
+    }
+
+    applyCenteredScrollLeft(el, panningLock ? 0 : userPanOffsetXRef.current)
+  }, [activeDoc?.entry.id, applyCenteredScrollLeft, layoutMode, panningLock, verticalContentWidth, viewportSize.width])
 
   // Cancel any in-flight GPU zoom animation on document switch or unmount
   useEffect(() => {
@@ -653,6 +694,7 @@ export function DocumentCanvas() {
           if (Math.abs(el.scrollTop - ws.targetTop) >= 0.5) el.scrollTop = ws.targetTop
           if (!useEditorStore.getState().panningLock && Math.abs(el.scrollLeft - ws.targetLeft) >= 0.5) {
             el.scrollLeft = ws.targetLeft
+            recordUserPanOffsetX(el)
           }
           ws.active = false
           ws.rafId = null
@@ -662,6 +704,7 @@ export function DocumentCanvas() {
         if (remY >= 0.5) el.scrollTop = ws.currentTop
         if (!useEditorStore.getState().panningLock && remX >= 0.5) {
           el.scrollLeft = ws.currentLeft
+          recordUserPanOffsetX(el)
         }
         ws.rafId = requestAnimationFrame(stepScroll)
       }
@@ -673,7 +716,7 @@ export function DocumentCanvas() {
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [activeDoc?.entry.id, cancelPanMomentum])
+  }, [activeDoc?.entry.id, cancelPanMomentum, recordUserPanOffsetX])
 
   // Restore exact pixel scroll position synchronously BEFORE first paint when switching between open notes
   useLayoutEffect(() => {
@@ -683,7 +726,8 @@ export function DocumentCanvas() {
     const saved = getDocScrollPosition(docId)
     if (saved) {
       el.scrollTop = saved.scrollTop
-      el.scrollLeft = saved.scrollLeft
+      userPanOffsetXRef.current = 0
+      applyCenteredScrollLeft(el, 0)
       if (layoutMode === 'vertical') {
         virtualizer.measure()
       }
@@ -743,31 +787,81 @@ export function DocumentCanvas() {
     }
   }, [cancelPanMomentum, layoutMode, pageOffsets, scrollToPageRequest, virtualizer])
 
+  const syncVisiblePageIndex = useCallback(() => {
+    const el = scrollRef.current
+    if (!el || layoutMode !== 'vertical') return
+    if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null || smoothScrollRafRef.current !== null) return
+    const items = virtualizer.getVirtualItems()
+    if (items.length === 0) return
+    const viewMid = el.scrollTop + viewportSize.height * 0.35
+    const activeItem = items.find((it) => it.start <= viewMid && it.end >= viewMid) ?? items[0]
+    if (activeItem && useEditorStore.getState().currentPageIndex !== activeItem.index) {
+      setCurrentPageIndex(activeItem.index)
+    }
+  }, [layoutMode, setCurrentPageIndex, viewportSize.height, virtualizer])
+
   // Track visible page index during vertical scroll & remember exact scroll position (rAF-throttled for 120fps)
   const handleScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (el) {
+      scrollState.notifyScroll(el.scrollTop)
+      // If user dragged the horizontal scrollbar or swiped horizontally on trackpad (not our programmatic centering),
+      // record their explicit center-relative horizontal pan offset
+      if (
+        !useEditorStore.getState().panningLock &&
+        !zoomAnimRef.current.active &&
+        performance.now() > programmaticScrollLeftUntilRef.current
+      ) {
+        recordUserPanOffsetX(el)
+      }
+    }
+
     if (scrollEventRafRef.current !== null) return
     scrollEventRafRef.current = requestAnimationFrame(() => {
       scrollEventRafRef.current = null
-      const el = scrollRef.current
-      if (el && activeDoc?.entry.id && !zoomAnimRef.current.active && pendingCommitAnchorRef.current === null) {
-        saveDocScrollPosition(activeDoc.entry.id, el.scrollTop, el.scrollLeft)
+      const scrollEl = scrollRef.current
+      if (scrollEl && activeDoc?.entry.id && !zoomAnimRef.current.active && pendingCommitAnchorRef.current === null) {
+        saveDocScrollPosition(activeDoc.entry.id, scrollEl.scrollTop, scrollEl.scrollLeft)
       }
       if (layoutMode !== 'vertical') return
-      if (zoomAnimRef.current.active || pendingCommitAnchorRef.current !== null || smoothScrollRafRef.current !== null) return
-      const items = virtualizer.getVirtualItems()
-      if (items.length === 0) return
-      const scrollTop = el?.scrollTop ?? 0
-      const viewMid = scrollTop + viewportSize.height * 0.35
-      const activeItem =
-        items.find((it) => it.start <= viewMid && it.end >= viewMid) ?? items[0]
-      if (activeItem && useEditorStore.getState().currentPageIndex !== activeItem.index) {
-        setCurrentPageIndex(activeItem.index)
+      const now = performance.now()
+      // During rapid 300–2,000+ page flings, throttle currentPageIndex store updates to ~80ms
+      // to avoid 100+ React re-renders/sec; scroll-idle listener syncs the exact final page immediately!
+      if (scrollState.isFastScrolling() && now - lastPageIdxUpdateRef.current < 80) {
+        return
+      }
+      lastPageIdxUpdateRef.current = now
+      syncVisiblePageIndex()
+    })
+  }, [activeDoc?.entry.id, layoutMode, recordUserPanOffsetX, syncVisiblePageIndex])
+
+  // On scroll settle: sync exact visible page index AND quietly prefetch adjacent PDF pages at low priority!
+  useEffect(() => {
+    return scrollState.onScrollIdle(() => {
+      syncVisiblePageIndex()
+      const state = useEditorStore.getState()
+      const doc = state.activeDoc
+      if (!doc?.pdfRelPath) return
+      const docPages = doc.manifest.pages
+      const curIdx = state.currentPageIndex
+      for (const delta of [1, -1]) {
+        const neighbor = docPages[curIdx + delta]
+        if (neighbor && neighbor.kind === 'pdf' && typeof neighbor.pdfPageIndex === 'number') {
+          const eff = getEffectivePageDimensions(neighbor)
+          pdfCache.prefetchPageBitmap(
+            doc.pdfRelPath,
+            neighbor.pdfPageIndex,
+            state.zoom * eff.scale,
+            neighbor.rotation
+          )
+        }
       }
     })
-  }, [activeDoc?.entry.id, layoutMode, setCurrentPageIndex, viewportSize.height, virtualizer])
+  }, [syncVisiblePageIndex])
 
   useEffect(() => {
     return () => {
+      scrollState.reset()
       if (scrollEventRafRef.current !== null) {
         cancelAnimationFrame(scrollEventRafRef.current)
         scrollEventRafRef.current = null
@@ -869,6 +963,7 @@ export function DocumentCanvas() {
 
     if (!panningLock) {
       el.scrollLeft = drag.scrollLeft - (e.clientX - drag.x)
+      recordUserPanOffsetX(el)
     }
     el.scrollTop = drag.scrollTop - (e.clientY - drag.y)
   }
@@ -900,6 +995,7 @@ export function DocumentCanvas() {
       vy *= decay
       if (!panningLock && Math.abs(vx) > 0.5) {
         el.scrollLeft += vx * dt
+        recordUserPanOffsetX(el)
       }
       if (Math.abs(vy) > 0.5) {
         el.scrollTop += vy * dt
@@ -923,8 +1019,6 @@ export function DocumentCanvas() {
   }
 
   if (!activeDoc) return null
-
-  const verticalContentWidth = getVerticalContentWidth(zoom)
 
   const spreadLeftIdx = layoutMode === 'spread' ? Math.floor(currentPageIndex / 2) * 2 : currentPageIndex
   const spreadRightIdx = spreadLeftIdx + 1 < pages.length ? spreadLeftIdx + 1 : null
@@ -989,12 +1083,6 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
-                    onDuplicate={() => void duplicatePage(vRow.index)}
-                    onInsertBelow={() => void insertTemplatePage(vRow.index)}
-                    onToggleBookmark={() => void toggleBookmark(page.id)}
-                    onCycleFlag={(flag) => void setPageFlag(page.id, flag)}
-                    onRotate={() => void rotatePage(page.id, 90)}
-                    onDelete={() => void deletePage(page.id)}
                   />
                 </div>
               )
@@ -1003,7 +1091,7 @@ export function DocumentCanvas() {
         ) : (
           /* Single-Page Flip & Two-Page Book Spread */
           <div
-            className={`flex min-h-full items-center justify-center px-8 ${
+            className={`flex min-h-full w-fit min-w-full items-center justify-center px-8 ${
               toolbarDock === 'top' ? 'pb-10 pt-24' : 'pb-24 pt-8'
             }`}
           >
@@ -1024,12 +1112,6 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
-                    onDuplicate={() => void duplicatePage(spreadLeftIdx)}
-                    onInsertBelow={() => void insertTemplatePage(spreadLeftIdx)}
-                    onToggleBookmark={() => void toggleBookmark(pages[spreadLeftIdx].id)}
-                    onCycleFlag={(flag) => void setPageFlag(pages[spreadLeftIdx].id, flag)}
-                    onRotate={() => void rotatePage(pages[spreadLeftIdx].id, 90)}
-                    onDelete={() => void deletePage(pages[spreadLeftIdx].id)}
                   />
                 )}
                 {layoutMode === 'spread' && spreadRightIdx !== null && pages[spreadRightIdx] && (
@@ -1040,12 +1122,6 @@ export function DocumentCanvas() {
                     zoom={zoom}
                     pdfFilter={pdfFilter}
                     canDelete={pages.length > 1}
-                    onDuplicate={() => void duplicatePage(spreadRightIdx)}
-                    onInsertBelow={() => void insertTemplatePage(spreadRightIdx)}
-                    onToggleBookmark={() => void toggleBookmark(pages[spreadRightIdx].id)}
-                    onCycleFlag={(flag) => void setPageFlag(pages[spreadRightIdx].id, flag)}
-                    onRotate={() => void rotatePage(pages[spreadRightIdx].id, 90)}
-                    onDelete={() => void deletePage(pages[spreadRightIdx].id)}
                   />
                 )}
               </motion.div>

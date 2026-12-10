@@ -31,6 +31,7 @@ interface InkLayerProps {
   heightPt: number
   zoom: number
   isDarkPaper: boolean
+  hasSavedAnnotations?: boolean
 }
 
 function makeId(prefix: string): string {
@@ -52,7 +53,8 @@ export function InkLayer({
   widthPt,
   heightPt,
   zoom,
-  isDarkPaper
+  isDarkPaper,
+  hasSavedAnnotations = false
 }: InkLayerProps) {
   const layerRef = useRef<HTMLDivElement | null>(null)
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -115,10 +117,13 @@ export function InkLayer({
     }
   }, [activeTool, selection])
 
-  // Lazy load page annotations on mount
+  // Lazy load page annotations on mount ONLY if the manifest says this page has saved annotations
+  // (eliminates hundreds of ENOENT IPC/disk roundtrips while scrolling 300–2,000+ page PDFs!)
   useEffect(() => {
-    void ensurePageLoaded(pageId)
-  }, [ensurePageLoaded, pageId])
+    if (hasSavedAnnotations) {
+      void ensurePageLoaded(pageId)
+    }
+  }, [ensurePageLoaded, hasSavedAnnotations, pageId])
 
   // Keyboard shortcuts for active Lasso selection (Delete, Ctrl+C, Ctrl+D, Ctrl+V)
   useEffect(() => {
@@ -200,6 +205,23 @@ export function InkLayer({
   const redrawCommitted = (overrideStrokes?: Stroke[], overrideShapes?: Shape[]) => {
     const canvas = committedCanvasRef.current
     if (!canvas) return
+    const strokes = overrideStrokes ?? pageData?.strokes ?? []
+    const shapes = overrideShapes ?? pageData?.shapes ?? []
+
+    // Zero-GPU-memory fast path: keep unannotated pages at 0x0 backing buffer!
+    if (strokes.length === 0 && shapes.length === 0) {
+      if (canvas.width !== 0 || canvas.height !== 0) {
+        canvas.width = 0
+        canvas.height = 0
+      }
+      if (!overrideStrokes && !overrideShapes) {
+        renderedStrokesRef.current = strokes
+        renderedShapesRef.current = shapes
+        renderedKeyRef.current = canvasRenderKey
+      }
+      return
+    }
+
     const t = tileRef.current
     if (canvas.width !== t.backingWidth || canvas.height !== t.backingHeight) {
       canvas.width = t.backingWidth
@@ -216,9 +238,6 @@ export function InkLayer({
     const hideSel = draggingSelectionRef.current && selection
     const hiddenStrokeSet = hideSel ? new Set(selection.strokeIds) : null
     const hiddenShapeSet = hideSel ? new Set(selection.shapeIds) : null
-
-    const strokes = overrideStrokes ?? pageData?.strokes ?? []
-    const shapes = overrideShapes ?? pageData?.shapes ?? []
 
     // Spatial culling when zoomed into a clipped tile for ultra-fast redraws
     const invScaleX = widthPt / Math.max(1, displayW)
@@ -295,10 +314,14 @@ export function InkLayer({
   useEffect(() => {
     const live = liveCanvasRef.current
     if (!live) return
-    live.width = backingW
-    live.height = backingH
+    // Keep live canvas at 0x0 until an active stroke/shape/lasso actually draws on this page
     if (activeStrokeRef.current) {
+      live.width = backingW
+      live.height = backingH
       scheduleLiveStrokeDraw()
+    } else if (live.width !== 0 || live.height !== 0) {
+      live.width = 0
+      live.height = 0
     }
   }, [backingW, backingH, tile.x, tile.y])
 
@@ -309,10 +332,10 @@ export function InkLayer({
     }
     const live = liveCanvasRef.current
     if (!live) return
-    const ctx = live.getContext('2d', { alpha: true })
-    if (!ctx) return
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, live.width, live.height)
+    if (live.width !== 0 || live.height !== 0) {
+      live.width = 0
+      live.height = 0
+    }
   }
 
   const scheduleLiveStrokeDraw = () => {
@@ -322,12 +345,17 @@ export function InkLayer({
       const stroke = activeStrokeRef.current
       const live = liveCanvasRef.current
       if (!stroke || !live) return
+      const t = tileRef.current
+      if (live.width !== t.backingWidth || live.height !== t.backingHeight) {
+        live.width = t.backingWidth
+        live.height = t.backingHeight
+      }
       const ctx = live.getContext('2d', { alpha: true })
       if (!ctx) return
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, live.width, live.height)
-      applyTileTransform(ctx, tileRef.current)
+      applyTileTransform(ctx, t)
       drawStrokeOnContext(ctx, stroke, { isLive: true, isDarkPaper })
       ctx.restore()
     })
@@ -341,12 +369,17 @@ export function InkLayer({
   const drawLiveShape = (shape: Shape) => {
     const live = liveCanvasRef.current
     if (!live) return
+    const t = tileRef.current
+    if (live.width !== t.backingWidth || live.height !== t.backingHeight) {
+      live.width = t.backingWidth
+      live.height = t.backingHeight
+    }
     const ctx = live.getContext('2d')
     if (!ctx) return
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    applyTileTransform(ctx, tileRef.current)
+    applyTileTransform(ctx, t)
     drawShapeOnContext(ctx, shape)
     ctx.restore()
   }
@@ -354,12 +387,17 @@ export function InkLayer({
   const drawLiveLasso = (pts: Array<[number, number]>, mode: 'freehand' | 'rect') => {
     const live = liveCanvasRef.current
     if (!live || pts.length < 2) return
+    const t = tileRef.current
+    if (live.width !== t.backingWidth || live.height !== t.backingHeight) {
+      live.width = t.backingWidth
+      live.height = t.backingHeight
+    }
     const ctx = live.getContext('2d')
     if (!ctx) return
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, live.width, live.height)
-    applyTileTransform(ctx, tileRef.current)
+    applyTileTransform(ctx, t)
     ctx.strokeStyle = '#7c3aed'
     ctx.fillStyle = 'rgba(124, 58, 237, 0.12)'
     ctx.lineWidth = 1.5 / zoom

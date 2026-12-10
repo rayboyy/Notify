@@ -4,6 +4,7 @@ import { motion } from 'motion/react'
 import * as pdfjsLib from 'pdfjs-dist'
 import { Check, FileUp, Image as ImageIcon, Layers, Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { getEffectivePageDimensions } from '@shared/pageDimensions'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { TRANSITION_MODAL } from '@renderer/lib/motion'
 
@@ -54,6 +55,8 @@ export function ImportPagesModal({
   const [sourceName, setSourceName] = useState('')
   const [loading, setLoading] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null)
+  const [visibleCount, setVisibleCount] = useState(80)
   const [pages, setPages] = useState<PreviewPage[]>([])
   const [rangeInput, setRangeInput] = useState('')
   const [insertPosition, setInsertPosition] = useState<'after-current' | 'end'>('after-current')
@@ -68,6 +71,8 @@ export function ImportPagesModal({
     setSourceName('')
     setPages([])
     setRangeInput('')
+    setVisibleCount(80)
+    setImportProgress(null)
   }
 
   useEffect(() => {
@@ -89,12 +94,23 @@ export function ImportPagesModal({
         setSourceKind('pdf')
 
         const previews: PreviewPage[] = []
-        const maxPreview = Math.min(doc.numPages, 60)
+        const maxPreview = Math.min(doc.numPages, 40)
+        let fallbackW = 595
+        let fallbackH = 842
         for (let i = 1; i <= maxPreview; i++) {
           const pdfPage = await doc.getPage(i)
           const rawVp = pdfPage.getViewport({ scale: 1 })
-          const thumbScale = Math.min(200 / rawVp.width, 220 / rawVp.height, 0.5)
-          const thumbVp = pdfPage.getViewport({ scale: Math.max(0.15, thumbScale) })
+          const eff = getEffectivePageDimensions({
+            width: rawVp.width,
+            height: rawVp.height,
+            rotation: 0
+          })
+          if (i === 1) {
+            fallbackW = eff.width
+            fallbackH = eff.height
+          }
+          const thumbScale = Math.min(200 / Math.max(1, rawVp.width), 220 / Math.max(1, rawVp.height), 0.5)
+          const thumbVp = pdfPage.getViewport({ scale: Math.max(0.02, thumbScale) })
 
           const canvas = document.createElement('canvas')
           canvas.width = Math.max(1, Math.round(thumbVp.width))
@@ -108,21 +124,20 @@ export function ImportPagesModal({
 
           previews.push({
             index: i - 1,
-            width: Math.round(rawVp.width),
-            height: Math.round(rawVp.height),
+            width: eff.width,
+            height: eff.height,
             thumbUrl: canvas.toDataURL('image/jpeg', 0.78),
             selected: i === 1
           })
         }
 
-        // If PDF has >60 pages, still include metadata for remaining pages
+        // For large PDFs (1,000–2,000+ pages), avoid 2,000 sequential getPage() calls upfront;
+        // populate lightweight entries immediately and read exact dimensions on import.
         for (let i = maxPreview + 1; i <= doc.numPages; i++) {
-          const pdfPage = await doc.getPage(i)
-          const rawVp = pdfPage.getViewport({ scale: 1 })
           previews.push({
             index: i - 1,
-            width: Math.round(rawVp.width),
-            height: Math.round(rawVp.height),
+            width: fallbackW,
+            height: fallbackH,
             thumbUrl: '',
             selected: false
           })
@@ -194,11 +209,19 @@ export function ImportPagesModal({
 
       if (sourceKind === 'pdf' && pdfDocRef.current) {
         const doc = pdfDocRef.current
-        for (const p of selectedPages) {
+        setImportProgress({ done: 0, total: selectedPages.length })
+        for (let idx = 0; idx < selectedPages.length; idx++) {
+          const p = selectedPages[idx]
           const pdfPage = await doc.getPage(p.index + 1)
-          // Render at crisp 2x HiDPI preserving exact page rectangle dimensions
-          const renderScale = Math.min(2.2, 1800 / Math.max(p.width, p.height))
-          const vp = pdfPage.getViewport({ scale: Math.max(1.5, renderScale) })
+          const rawVp = pdfPage.getViewport({ scale: 1 })
+          const eff = getEffectivePageDimensions({
+            width: rawVp.width,
+            height: rawVp.height,
+            rotation: 0
+          })
+          // Render at crisp bounded HiDPI (~2000px max edge) regardless of oversized PDF MediaBox
+          const renderScale = Math.min(2.2, 2000 / Math.max(1, rawVp.width, rawVp.height))
+          const vp = pdfPage.getViewport({ scale: Math.max(0.05, renderScale) })
           const canvas = document.createElement('canvas')
           canvas.width = Math.max(1, Math.round(vp.width))
           canvas.height = Math.max(1, Math.round(vp.height))
@@ -209,6 +232,8 @@ export function ImportPagesModal({
           await pdfPage.render({ canvasContext: ctx, viewport: vp, canvas }).promise
 
           const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'))
+          canvas.width = 0
+          canvas.height = 0
           if (!blob) continue
           const bytes = new Uint8Array(await blob.arrayBuffer())
           const assetName = await window.notifyAPI.annotations.saveAsset(
@@ -219,9 +244,13 @@ export function ImportPagesModal({
           )
           inserted.push({
             imageAsset: assetName,
-            width: p.width,
-            height: p.height
+            width: eff.width,
+            height: eff.height
           })
+          setImportProgress({ done: idx + 1, total: selectedPages.length })
+          if ((idx + 1) % 4 === 0) {
+            await new Promise((r) => setTimeout(r, 0))
+          }
         }
       } else if (sourceKind === 'image' && imageFileRef.current) {
         const file = imageFileRef.current
@@ -255,6 +284,7 @@ export function ImportPagesModal({
       })
     } finally {
       setImporting(false)
+      setImportProgress(null)
     }
   }
 
@@ -376,9 +406,9 @@ export function ImportPagesModal({
                     </div>
                   </div>
 
-                  {/* Page Thumbnail Grid (Preserving each page's true aspect ratio!) */}
+                  {/* Page Thumbnail Grid (capped for instant rendering even on 2,000+ page PDFs!) */}
                   <div className="mt-4 grid flex-1 grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4">
-                    {pages.map((p) => {
+                    {pages.slice(0, visibleCount).map((p) => {
                       const isLandscape = p.width > p.height
                       return (
                         <button
@@ -427,6 +457,17 @@ export function ImportPagesModal({
                         </button>
                       )
                     })}
+                    {pages.length > visibleCount && (
+                      <div className="col-span-full flex justify-center py-2">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount((c) => c + 80)}
+                          className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          Show more pages ({visibleCount} of {pages.length} shown — or type a Range above)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -474,7 +515,9 @@ export function ImportPagesModal({
                   >
                     {importing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     {importing
-                      ? 'Importing...'
+                      ? importProgress
+                        ? `Importing ${importProgress.done} / ${importProgress.total}...`
+                        : 'Importing...'
                       : `Import ${selectedPages.length || ''} ${selectedPages.length === 1 ? 'Page' : 'Pages'}`}
                   </button>
                 </div>

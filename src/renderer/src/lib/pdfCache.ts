@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist'
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { getDesiredDpr, type PageTileRect } from './viewportCanvas'
 
@@ -13,18 +13,46 @@ export interface PdfOutlineItem {
 
 interface CachedBitmap {
   key: string
+  pageKey: string // `${relPath}#${pdfPageIndex}r${rotation}`
+  scale: number
   canvas: HTMLCanvasElement
   width: number
   height: number
+  bytes: number
   lastUsed: number
 }
 
-const MAX_CACHED_PAGES = 28
+interface QueuedRenderJob {
+  taskKey: string
+  priority: number // 0 = current page, 1 = visible, 2 = overscan, 3 = idle prefetch
+  seq: number
+  run: () => Promise<void>
+  reject: (err: unknown) => void
+  cancelled: boolean
+}
+
+const MAX_CACHE_BYTES = 160 * 1024 * 1024 // 160 MB GPU bitmap budget
+const MAX_CACHED_PAGES = 64
+const MAX_CONCURRENT_RENDERS = 3
+const BASE_PAGE_MAX_EDGE = 2800 // Crisp full-page renders; deep zoom uses renderPageTileToCanvas at native HiDPI!
+
+function quantizeScale(scale: number): number {
+  return Math.max(0.005, Math.round(scale * 10000) / 10000)
+}
 
 class PdfEngineCache {
   private docs = new Map<string, Promise<PDFDocumentProxy>>()
   private pageBitmaps = new Map<string, CachedBitmap>()
+  private totalCacheBytes = 0
   private activeTasks = new Map<string, RenderTask>()
+
+  // Concurrency-bounded priority render queue + per-slot generation guard
+  private queue: QueuedRenderJob[] = []
+  private queuedByKey = new Map<string, QueuedRenderJob>()
+  private taskGenerations = new Map<string, number>()
+  private inFlightCacheKeys = new Set<string>()
+  private inFlightCount = 0
+  private jobSeq = 0
 
   buildVaultUrl(relPath: string): string {
     const encoded = relPath
@@ -39,20 +67,48 @@ class PdfEngineCache {
     if (existing) return existing
 
     const url = this.buildVaultUrl(relPath)
-    const loadingTask = pdfjsLib.getDocument({
+    const baseOptions = {
       url,
+      rangeChunkSize: 65536 * 4,
+      wasmUrl: 'notify-vault://pdfjs/wasm/',
+      cMapUrl: 'notify-vault://pdfjs/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: 'notify-vault://pdfjs/standard_fonts/',
+      iccUrl: 'notify-vault://pdfjs/iccs/',
+      useSystemFonts: true
+    }
+
+    const loadingTask = pdfjsLib.getDocument({
+      ...baseOptions,
       disableRange: false,
-      disableStream: false,
-      rangeChunkSize: 65536 * 4
+      disableStream: false
     })
 
-    const promise = loadingTask.promise.catch((err) => {
-      this.docs.delete(relPath)
-      throw err
+    const promise = loadingTask.promise.catch(async () => {
+      // Fallback for non-standard PDFs whose xref/compression fails with HTTP 206 range streaming
+      try {
+        const fallbackTask = pdfjsLib.getDocument({
+          ...baseOptions,
+          disableRange: true,
+          disableStream: true
+        })
+        return await fallbackTask.promise
+      } catch (err) {
+        this.docs.delete(relPath)
+        throw err
+      }
     })
 
     this.docs.set(relPath, promise)
     return promise
+  }
+
+  private async getManagedPage(
+    doc: PDFDocumentProxy,
+    _relPath: string,
+    pdfPageIndex: number
+  ): Promise<PDFPageProxy> {
+    return doc.getPage(pdfPageIndex + 1)
   }
 
   async extractOutline(relPath: string): Promise<PdfOutlineItem[]> {
@@ -96,19 +152,99 @@ class PdfEngineCache {
   }
 
   private evictIfNeeded(): void {
-    if (this.pageBitmaps.size <= MAX_CACHED_PAGES) return
+    if (this.pageBitmaps.size <= MAX_CACHED_PAGES && this.totalCacheBytes <= MAX_CACHE_BYTES) {
+      return
+    }
     const sorted = Array.from(this.pageBitmaps.values()).sort((a, b) => a.lastUsed - b.lastUsed)
-    const toRemove = sorted.slice(0, this.pageBitmaps.size - MAX_CACHED_PAGES)
-    for (const item of toRemove) {
+    for (const item of sorted) {
+      if (this.pageBitmaps.size <= MAX_CACHED_PAGES && this.totalCacheBytes <= MAX_CACHE_BYTES) {
+        break
+      }
       item.canvas.width = 0
       item.canvas.height = 0
+      this.totalCacheBytes = Math.max(0, this.totalCacheBytes - item.bytes)
       this.pageBitmaps.delete(item.key)
+    }
+  }
+
+  private enqueueRender<T>(
+    taskKey: string,
+    priority: number,
+    executor: (isStale: () => boolean) => Promise<T>
+  ): Promise<T> {
+    const existingQueued = this.queuedByKey.get(taskKey)
+    if (existingQueued) {
+      existingQueued.cancelled = true
+      this.queuedByKey.delete(taskKey)
+    }
+    const gen = (this.taskGenerations.get(taskKey) ?? 0) + 1
+    this.taskGenerations.set(taskKey, gen)
+    const isStale = () => this.taskGenerations.get(taskKey) !== gen
+
+    return new Promise<T>((resolve, reject) => {
+      const job: QueuedRenderJob = {
+        taskKey,
+        priority,
+        seq: ++this.jobSeq,
+        cancelled: false,
+        reject,
+        run: async () => {
+          if (job.cancelled || isStale()) {
+            resolve(undefined as T)
+            return
+          }
+          try {
+            const res = await executor(isStale)
+            resolve(res)
+          } catch (err) {
+            reject(err)
+          }
+        }
+      }
+      this.queuedByKey.set(taskKey, job)
+      this.queue.push(job)
+      this.drainQueue()
+    })
+  }
+
+  private drainQueue(): void {
+    while (this.inFlightCount < MAX_CONCURRENT_RENDERS && this.queue.length > 0) {
+      // Pick highest-priority (lowest number), newest job
+      let bestIdx = -1
+      for (let i = 0; i < this.queue.length; i++) {
+        const j = this.queue[i]
+        if (j.cancelled) continue
+        if (
+          bestIdx === -1 ||
+          j.priority < this.queue[bestIdx].priority ||
+          (j.priority === this.queue[bestIdx].priority && j.seq > this.queue[bestIdx].seq)
+        ) {
+          bestIdx = i
+        }
+      }
+
+      if (bestIdx === -1) {
+        this.queue.length = 0
+        return
+      }
+
+      const [job] = this.queue.splice(bestIdx, 1)
+      if (this.queuedByKey.get(job.taskKey) === job) {
+        this.queuedByKey.delete(job.taskKey)
+      }
+      if (job.cancelled) continue
+
+      this.inFlightCount++
+      void job.run().finally(() => {
+        this.inFlightCount--
+        this.drainQueue()
+      })
     }
   }
 
   /**
    * Synchronous fast-path: blits an already-cached PDF page bitmap before first paint
-   * so switching between open PDF tabs has ZERO blank-canvas flash!
+   * so switching tabs or scrolling back to recently visited pages has ZERO blank-canvas flash!
    */
   drawCachedPageSync(
     relPath: string,
@@ -117,9 +253,9 @@ class PdfEngineCache {
     rotation: number,
     targetCanvas: HTMLCanvasElement
   ): boolean {
-    const desiredDpr = getDesiredDpr(1.75, 3)
-    const quantScale = Math.round(scale * 100) / 100
-    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(2)}r${rotation}d${desiredDpr.toFixed(2)}`
+    const desiredDpr = getDesiredDpr(1.5, 2.25)
+    const quantScale = quantizeScale(scale)
+    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(4)}r${rotation}d${desiredDpr.toFixed(2)}`
     const cached = this.pageBitmaps.get(cacheKey)
     if (!cached) return false
     cached.lastUsed = Date.now()
@@ -133,18 +269,53 @@ class PdfEngineCache {
     return true
   }
 
+  /**
+   * Nearest-scale synchronous fallback: if this page was cached at a different zoom level,
+   * immediately blit it so the page is visible with zero blank flash while the exact scale renders.
+   */
+  drawNearestCachedPageSync(
+    relPath: string,
+    pdfPageIndex: number,
+    scale: number,
+    rotation: number,
+    targetCanvas: HTMLCanvasElement
+  ): boolean {
+    const pageKey = `${relPath}#${pdfPageIndex}r${rotation}`
+    let best: CachedBitmap | null = null
+    let bestDiff = Infinity
+    for (const item of this.pageBitmaps.values()) {
+      if (item.pageKey !== pageKey) continue
+      const diff = Math.abs(item.scale - scale)
+      if (diff < bestDiff) {
+        bestDiff = diff
+        best = item
+      }
+    }
+    if (!best) return false
+    best.lastUsed = Date.now()
+    targetCanvas.width = best.canvas.width
+    targetCanvas.height = best.canvas.height
+    const ctx = targetCanvas.getContext('2d')
+    if (ctx) {
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+      ctx.drawImage(best.canvas, 0, 0)
+    }
+    return true
+  }
+
   async renderPageToCanvas(
     relPath: string,
     pdfPageIndex: number,
     scale: number,
     rotation: number,
     targetCanvas: HTMLCanvasElement,
-    taskKey: string
+    taskKey: string,
+    priority = 1
   ): Promise<{ width: number; height: number }> {
-    // Supersample at least 1.75x (up to 3x on HiDPI) capped at 4K (3840px) per full page for crisp text + zero lag
-    const desiredDpr = getDesiredDpr(1.75, 3)
-    const quantScale = Math.round(scale * 100) / 100
-    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(2)}r${rotation}d${desiredDpr.toFixed(2)}`
+    const desiredDpr = getDesiredDpr(1.5, 2.25)
+    const quantScale = quantizeScale(scale)
+    const pageKey = `${relPath}#${pdfPageIndex}r${rotation}`
+    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(4)}r${rotation}d${desiredDpr.toFixed(2)}`
 
     const cached = this.pageBitmaps.get(cacheKey)
     if (cached) {
@@ -159,65 +330,166 @@ class PdfEngineCache {
       return { width: cached.width, height: cached.height }
     }
 
-    // Cancel any previous in-flight render for this mounted page slot
-    const prevTask = this.activeTasks.get(taskKey)
-    if (prevTask) {
+    return this.enqueueRender(taskKey, priority, async (isStale) => {
+      if (isStale()) return { width: 0, height: 0 }
+      // Re-check cache in case another request rendered it while queued
+      const nowCached = this.pageBitmaps.get(cacheKey)
+      if (nowCached) {
+        nowCached.lastUsed = Date.now()
+        targetCanvas.width = nowCached.canvas.width
+        targetCanvas.height = nowCached.canvas.height
+        const ctx = targetCanvas.getContext('2d')
+        if (ctx) {
+          ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+          ctx.drawImage(nowCached.canvas, 0, 0)
+        }
+        return { width: nowCached.width, height: nowCached.height }
+      }
+
+      const prevTask = this.activeTasks.get(taskKey)
+      if (prevTask) {
+        try {
+          prevTask.cancel()
+        } catch {
+          // ignore
+        }
+      }
+
+      const doc = await this.getDocument(relPath)
+      if (isStale()) return { width: 0, height: 0 }
+      const page = await this.getManagedPage(doc, relPath, pdfPageIndex)
+      if (isStale()) return { width: 0, height: 0 }
+      const viewport = page.getViewport({ scale: quantScale, rotation })
+      const maxEdge = Math.max(viewport.width * desiredDpr, viewport.height * desiredDpr)
+      const safeDpr =
+        maxEdge > BASE_PAGE_MAX_EDGE ? desiredDpr * (BASE_PAGE_MAX_EDGE / maxEdge) : desiredDpr
+      const hiResViewport = page.getViewport({ scale: quantScale * safeDpr, rotation })
+
+      const offscreen = document.createElement('canvas')
+      offscreen.width = Math.max(1, Math.floor(hiResViewport.width))
+      offscreen.height = Math.max(1, Math.floor(hiResViewport.height))
+      const offCtx = offscreen.getContext('2d')
+      if (!offCtx) {
+        return { width: viewport.width, height: viewport.height }
+      }
+
+      const renderTask = page.render({
+        canvasContext: offCtx,
+        canvas: offscreen,
+        viewport: hiResViewport,
+        annotationMode: pdfjsLib.AnnotationMode.ENABLE
+      })
+      this.activeTasks.set(taskKey, renderTask)
+
       try {
-        prevTask.cancel()
-      } catch {
-        // ignore
+        await renderTask.promise
+      } finally {
+        if (this.activeTasks.get(taskKey) === renderTask) {
+          this.activeTasks.delete(taskKey)
+        }
       }
-    }
 
-    const doc = await this.getDocument(relPath)
-    const page = await doc.getPage(pdfPageIndex + 1)
-    const viewport = page.getViewport({ scale: quantScale, rotation })
-    const maxEdge = Math.max(viewport.width * desiredDpr, viewport.height * desiredDpr)
-    const safeDpr = maxEdge > 3840 ? desiredDpr * (3840 / maxEdge) : desiredDpr
-    const hiResViewport = page.getViewport({ scale: quantScale * safeDpr, rotation })
+      const bytes = offscreen.width * offscreen.height * 4
+      const prevEntry = this.pageBitmaps.get(cacheKey)
+      if (prevEntry) {
+        this.totalCacheBytes = Math.max(0, this.totalCacheBytes - prevEntry.bytes)
+      }
+      this.pageBitmaps.set(cacheKey, {
+        key: cacheKey,
+        pageKey,
+        scale: quantScale,
+        canvas: offscreen,
+        width: viewport.width,
+        height: viewport.height,
+        bytes,
+        lastUsed: Date.now()
+      })
+      this.totalCacheBytes += bytes
+      this.evictIfNeeded()
 
-    const offscreen = document.createElement('canvas')
-    offscreen.width = Math.max(1, Math.floor(hiResViewport.width))
-    offscreen.height = Math.max(1, Math.floor(hiResViewport.height))
-    const offCtx = offscreen.getContext('2d')
-    if (!offCtx) {
+      if (!isStale()) {
+        targetCanvas.width = offscreen.width
+        targetCanvas.height = offscreen.height
+        const targetCtx = targetCanvas.getContext('2d')
+        if (targetCtx) {
+          targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+          targetCtx.drawImage(offscreen, 0, 0)
+        }
+      }
+
       return { width: viewport.width, height: viewport.height }
-    }
-
-    const renderTask = page.render({
-      canvasContext: offCtx,
-      canvas: offscreen,
-      viewport: hiResViewport,
-      annotationMode: pdfjsLib.AnnotationMode.ENABLE
     })
-    this.activeTasks.set(taskKey, renderTask)
+  }
 
-    try {
-      await renderTask.promise
-    } finally {
-      if (this.activeTasks.get(taskKey) === renderTask) {
-        this.activeTasks.delete(taskKey)
+  /**
+   * Low-priority idle prefetch: quietly warms an adjacent page into the bitmap cache
+   * after scrolling settles so the next page turn is instant (0ms).
+   */
+  prefetchPageBitmap(
+    relPath: string,
+    pdfPageIndex: number,
+    scale: number,
+    rotation: number
+  ): void {
+    const desiredDpr = getDesiredDpr(1.5, 2.25)
+    const quantScale = quantizeScale(scale)
+    const pageKey = `${relPath}#${pdfPageIndex}r${rotation}`
+    const cacheKey = `${relPath}#${pdfPageIndex}@${quantScale.toFixed(4)}r${rotation}d${desiredDpr.toFixed(2)}`
+    if (this.pageBitmaps.has(cacheKey) || this.inFlightCacheKeys.has(cacheKey)) return
+
+    const taskKey = `prefetch_${relPath}_${pdfPageIndex}`
+    void this.enqueueRender(taskKey, 3, async (isStale) => {
+      if (isStale() || this.pageBitmaps.has(cacheKey) || this.inFlightCacheKeys.has(cacheKey)) return
+      this.inFlightCacheKeys.add(cacheKey)
+      try {
+        const doc = await this.getDocument(relPath)
+        if (isStale()) return
+        const page = await this.getManagedPage(doc, relPath, pdfPageIndex)
+        if (isStale()) return
+        const viewport = page.getViewport({ scale: quantScale, rotation })
+        const maxEdge = Math.max(viewport.width * desiredDpr, viewport.height * desiredDpr)
+        const safeDpr =
+          maxEdge > BASE_PAGE_MAX_EDGE ? desiredDpr * (BASE_PAGE_MAX_EDGE / maxEdge) : desiredDpr
+        const hiResViewport = page.getViewport({ scale: quantScale * safeDpr, rotation })
+
+        const offscreen = document.createElement('canvas')
+        offscreen.width = Math.max(1, Math.floor(hiResViewport.width))
+        offscreen.height = Math.max(1, Math.floor(hiResViewport.height))
+        const offCtx = offscreen.getContext('2d')
+        if (!offCtx) return
+
+        const renderTask = page.render({
+          canvasContext: offCtx,
+          canvas: offscreen,
+          viewport: hiResViewport,
+          annotationMode: pdfjsLib.AnnotationMode.ENABLE
+        })
+        this.activeTasks.set(taskKey, renderTask)
+        try {
+          await renderTask.promise
+        } finally {
+          if (this.activeTasks.get(taskKey) === renderTask) {
+            this.activeTasks.delete(taskKey)
+          }
+        }
+
+        const bytes = offscreen.width * offscreen.height * 4
+        this.pageBitmaps.set(cacheKey, {
+          key: cacheKey,
+          pageKey,
+          scale: quantScale,
+          canvas: offscreen,
+          width: viewport.width,
+          height: viewport.height,
+          bytes,
+          lastUsed: Date.now()
+        })
+        this.totalCacheBytes += bytes
+        this.evictIfNeeded()
+      } finally {
+        this.inFlightCacheKeys.delete(cacheKey)
       }
-    }
-
-    this.pageBitmaps.set(cacheKey, {
-      key: cacheKey,
-      canvas: offscreen,
-      width: viewport.width,
-      height: viewport.height,
-      lastUsed: Date.now()
-    })
-    this.evictIfNeeded()
-
-    targetCanvas.width = offscreen.width
-    targetCanvas.height = offscreen.height
-    const targetCtx = targetCanvas.getContext('2d')
-    if (targetCtx) {
-      targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
-      targetCtx.drawImage(offscreen, 0, 0)
-    }
-
-    return { width: viewport.width, height: viewport.height }
+    }).catch(() => {})
   }
 
   /**
@@ -235,55 +507,63 @@ class PdfEngineCache {
     targetCanvas: HTMLCanvasElement,
     taskKey: string
   ): Promise<void> {
-    const prevTask = this.activeTasks.get(taskKey)
-    if (prevTask) {
+    return this.enqueueRender(taskKey, 0, async () => {
+      const prevTask = this.activeTasks.get(taskKey)
+      if (prevTask) {
+        try {
+          prevTask.cancel()
+        } catch {
+          // ignore
+        }
+      }
+
+      const doc = await this.getDocument(relPath)
+      const page = await this.getManagedPage(doc, relPath, pdfPageIndex)
+      const viewport = page.getViewport({ scale, rotation })
+      const scaleX = (displayWidth / Math.max(1, viewport.width)) * tile.dpr
+      const scaleY = (displayHeight / Math.max(1, viewport.height)) * tile.dpr
+
+      const offscreen = document.createElement('canvas')
+      offscreen.width = Math.max(1, tile.backingWidth)
+      offscreen.height = Math.max(1, tile.backingHeight)
+      const offCtx = offscreen.getContext('2d')
+      if (!offCtx) return
+
+      const renderTask = page.render({
+        canvasContext: offCtx,
+        canvas: offscreen,
+        viewport,
+        transform: [scaleX, 0, 0, scaleY, -tile.x * tile.dpr, -tile.y * tile.dpr],
+        annotationMode: pdfjsLib.AnnotationMode.ENABLE
+      })
+      this.activeTasks.set(taskKey, renderTask)
+
       try {
-        prevTask.cancel()
-      } catch {
-        // ignore
+        await renderTask.promise
+      } finally {
+        if (this.activeTasks.get(taskKey) === renderTask) {
+          this.activeTasks.delete(taskKey)
+        }
       }
-    }
 
-    const doc = await this.getDocument(relPath)
-    const page = await doc.getPage(pdfPageIndex + 1)
-    const viewport = page.getViewport({ scale, rotation })
-    const scaleX = (displayWidth / Math.max(1, viewport.width)) * tile.dpr
-    const scaleY = (displayHeight / Math.max(1, viewport.height)) * tile.dpr
-
-    const offscreen = document.createElement('canvas')
-    offscreen.width = Math.max(1, tile.backingWidth)
-    offscreen.height = Math.max(1, tile.backingHeight)
-    const offCtx = offscreen.getContext('2d')
-    if (!offCtx) return
-
-    const renderTask = page.render({
-      canvasContext: offCtx,
-      canvas: offscreen,
-      viewport,
-      transform: [scaleX, 0, 0, scaleY, -tile.x * tile.dpr, -tile.y * tile.dpr],
-      annotationMode: pdfjsLib.AnnotationMode.ENABLE
+      targetCanvas.width = offscreen.width
+      targetCanvas.height = offscreen.height
+      const targetCtx = targetCanvas.getContext('2d')
+      if (targetCtx) {
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0)
+        targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
+        targetCtx.drawImage(offscreen, 0, 0)
+      }
     })
-    this.activeTasks.set(taskKey, renderTask)
-
-    try {
-      await renderTask.promise
-    } finally {
-      if (this.activeTasks.get(taskKey) === renderTask) {
-        this.activeTasks.delete(taskKey)
-      }
-    }
-
-    targetCanvas.width = offscreen.width
-    targetCanvas.height = offscreen.height
-    const targetCtx = targetCanvas.getContext('2d')
-    if (targetCtx) {
-      targetCtx.setTransform(1, 0, 0, 1, 0, 0)
-      targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height)
-      targetCtx.drawImage(offscreen, 0, 0)
-    }
   }
 
   cancelTask(taskKey: string): void {
+    this.taskGenerations.set(taskKey, (this.taskGenerations.get(taskKey) ?? 0) + 1)
+    const queued = this.queuedByKey.get(taskKey)
+    if (queued) {
+      queued.cancelled = true
+      this.queuedByKey.delete(taskKey)
+    }
     const task = this.activeTasks.get(taskKey)
     if (task) {
       try {
@@ -297,7 +577,7 @@ class PdfEngineCache {
 
   async getPageTextContent(relPath: string, pdfPageIndex: number) {
     const doc = await this.getDocument(relPath)
-    const page = await doc.getPage(pdfPageIndex + 1)
+    const page = await this.getManagedPage(doc, relPath, pdfPageIndex)
     const textContent = await page.getTextContent()
     return { page, textContent }
   }

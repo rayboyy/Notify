@@ -173,4 +173,78 @@ describe('Phase 8 Vector PDF Export & Portable Archive Engine', () => {
     expect(backupRes.ok).toBe(true)
     expect((await fs.stat(backupZip)).size).toBeGreaterThan(200)
   })
+
+  it('imports and exports a 1,200-page PDF and oversized 4K annotated PDF quickly and accurately', async () => {
+    // 1. Build a 1,200-page PDF in memory
+    const bigSrc = await PDFDocument.create()
+    for (let i = 0; i < 1200; i++) {
+      bigSrc.addPage([3840, 2160])
+    }
+    const bigPdfPath = join(tempRoot, 'HugeSlides1200.pdf')
+    await fs.writeFile(bigPdfPath, await bigSrc.save())
+
+    const imported = await vault.importPdfFiles('', [bigPdfPath])
+    expect(imported).toHaveLength(1)
+    expect(imported[0].pageCount).toBe(1200)
+
+    // 2. Annotate page 1 in normalized logical space (960x540) and export ALL 1,200 pages (in-place fast path)
+    const firstPageId = imported[0].manifest.pages[0].id
+    await annotations.savePageAnnotations('', imported[0].id, firstPageId, {
+      schemaVersion: 1,
+      pageId: firstPageId,
+      updatedAt: new Date().toISOString(),
+      strokes: [
+        {
+          id: 'st_big',
+          tool: 'fountain',
+          color: '#2563eb',
+          size: 4,
+          opacity: 1,
+          thinning: 0.4,
+          smoothing: 0.5,
+          streamline: 0.5,
+          dash: 'solid',
+          blendMode: 'source-over',
+          points: [
+            [100, 100, 0.5],
+            [400, 200, 0.6],
+            [700, 150, 0.5]
+          ],
+          bbox: [100, 100, 700, 200],
+          zIndex: 0
+        }
+      ],
+      shapes: [],
+      textBoxes: [],
+      mathBoxes: [],
+      stickyNotes: [],
+      images: [],
+      audioPins: []
+    })
+
+    const outAllPdf = join(tempRoot, 'exported-1200-all.pdf')
+    const allRes = await exportAnnotatedPdf(vault, annotations, {
+      relDir: '',
+      notebookId: imported[0].id,
+      destFilePath: outAllPdf,
+      rangeMode: 'all'
+    })
+    expect(allRes.ok).toBe(true)
+    expect(allRes.exportedPages).toBe(1200)
+
+    // 3. Export a custom subset (batched copyPages path)
+    const outRangePdf = join(tempRoot, 'exported-range.pdf')
+    const rangeRes = await exportAnnotatedPdf(vault, annotations, {
+      relDir: '',
+      notebookId: imported[0].id,
+      destFilePath: outRangePdf,
+      rangeMode: 'custom',
+      customRange: '1-5, 1198-1200'
+    })
+    expect(rangeRes.ok).toBe(true)
+    expect(rangeRes.exportedPages).toBe(8)
+    const loadedRange = await PDFDocument.load(await fs.readFile(outRangePdf))
+    expect(loadedRange.getPageCount()).toBe(8)
+    expect(loadedRange.getPage(0).getSize()).toEqual({ width: 3840, height: 2160 })
+  }, 30000)
 })

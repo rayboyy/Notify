@@ -3,6 +3,7 @@ import { Dialog, Popover } from 'radix-ui'
 import { motion } from 'motion/react'
 import { Check, ChevronDown, FileUp, Minus, Plus, X } from 'lucide-react'
 import type { PaperTemplate } from '@shared/schemas'
+import { getEffectivePageDimensions } from '@shared/pageDimensions'
 import { useEditorStore } from '@renderer/stores/editorStore'
 import { PAPER_COLOR_PRESETS, TEMPLATE_LABELS } from '@renderer/lib/templates'
 import { PaperTemplatePreview } from '@renderer/components/shared/PaperTemplatePreview'
@@ -97,9 +98,9 @@ export function AddPagesModal({
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
 
   const curPage = activeDoc?.manifest.pages[currentPageIndex] ?? activeDoc?.manifest.pages[0] ?? null
-  const curPageRotated = curPage ? curPage.rotation === 90 || curPage.rotation === 270 : false
-  const curPageW = curPage ? Math.max(120, Math.round(curPageRotated ? curPage.height : curPage.width)) : 595
-  const curPageH = curPage ? Math.max(120, Math.round(curPageRotated ? curPage.width : curPage.height)) : 842
+  const curEff = curPage ? getEffectivePageDimensions(curPage) : null
+  const curPageW = curEff ? Math.max(120, Math.round(curEff.width)) : 595
+  const curPageH = curEff ? Math.max(120, Math.round(curEff.height)) : 842
   const isPdfCurrentPage = curPage?.kind === 'pdf' || activeDoc?.manifest.kind === 'pdf'
 
   const matchCurrentSpec: PaperFormatSpec | null = curPage
@@ -119,11 +120,9 @@ export function AddPagesModal({
     setPaperColor(activeDoc.manifest.defaultPaperColor ?? '#1b1b22')
     setPageCount(1)
     if (page) {
-      const rotated = page.rotation === 90 || page.rotation === 270
-      const w = rotated ? page.height : page.width
-      const h = rotated ? page.width : page.height
+      const eff = getEffectivePageDimensions(page)
       setFormatId(MATCH_CURRENT_FORMAT_ID)
-      setOrientation(w > h ? 'landscape' : 'portrait')
+      setOrientation(eff.width > eff.height ? 'landscape' : 'portrait')
     } else {
       setFormatId('din-a4')
       setOrientation('portrait')

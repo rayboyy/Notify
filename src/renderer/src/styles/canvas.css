@@ -365,10 +365,57 @@ select {
   transform: translateY(-6px) scale(0.97);
 }
 
+/* Crisp 120fps GPU-composited reveal animation when PDF/image pages finish rendering */
+@keyframes notify-page-reveal {
+  from {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.notify-page-reveal {
+  animation: notify-page-reveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Lightweight GPU-composited placeholder shimmer while an uncached PDF page decodes */
+@keyframes notify-page-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.notify-page-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(148, 163, 184, 0.14) 50%,
+    transparent 100%
+  );
+  animation: notify-page-shimmer 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .studio-pen-visual,
   .studio-switch-thumb,
   .studio-slider-knob {
     transition: opacity 150ms ease;
+  }
+
+  .notify-page-reveal {
+    animation: none;
+  }
+
+  .notify-page-shimmer::after {
+    animation: none;
   }
 }

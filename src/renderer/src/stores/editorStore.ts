@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import type { LibraryNotebookEntry } from '@shared/types'
 import type { NotebookManifest, PageRef, PaperTemplate, RevisionFlag } from '@shared/schemas'
+import { getEffectivePageDimensions } from '@shared/pageDimensions'
 import { pdfCache, type PdfOutlineItem } from '@renderer/lib/pdfCache'
 import { useAnnotationStore } from './annotationStore'
 import { useTabsStore } from './tabsStore'
@@ -259,9 +260,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       })
 
       // Update lastOpenedAt in background
-      void window.notifyAPI.fs.updateManifest(entry.relDir, entry.id, {
-        lastOpenedAt: new Date().toISOString()
-      })
+      void window.notifyAPI.fs
+        .updateManifest(entry.relDir, entry.id, {
+          lastOpenedAt: new Date().toISOString()
+        })
+        .catch(() => {})
 
       // Extract embedded PDF TOC outline & lazy page-1 cover thumbnail (skip if already cached)
       if (pdfRelPath) {
@@ -277,7 +280,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         if (!entry.hasCoverThumb) {
           void pdfCache.generateCoverThumbnail(pdfRelPath).then((bytes) => {
-            if (bytes) {
+            if (bytes && get().activeDoc?.entry.id === entry.id) {
               void window.notifyAPI.annotations.saveCoverThumb(entry.relDir, entry.id, bytes)
             }
           })
@@ -359,15 +362,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     progressTimer = setTimeout(() => {
       const latest = get()
       if (!latest.activeDoc) return
-      void window.notifyAPI.fs.updateManifest(
-        latest.activeDoc.entry.relDir,
-        latest.activeDoc.entry.id,
-        {
+      void window.notifyAPI.fs
+        .updateManifest(latest.activeDoc.entry.relDir, latest.activeDoc.entry.id, {
           lastPageIndex: latest.currentPageIndex,
           lastZoom: latest.zoom
-        }
-      )
-    }, 500)
+        })
+        .catch(() => {})
+    }, 1500)
   },
 
   jumpToPage: (index) => {
@@ -468,8 +469,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!activeDoc) return
     const { entry, manifest } = activeDoc
     const refPage = manifest.pages[afterIndex] ?? manifest.pages[0]
-    const width = Math.max(120, Math.round(options?.width ?? refPage?.width ?? 595))
-    const height = Math.max(120, Math.round(options?.height ?? refPage?.height ?? 842))
+    const refEff = refPage ? getEffectivePageDimensions(refPage) : null
+    const width = Math.max(120, Math.round(options?.width ?? refEff?.width ?? 595))
+    const height = Math.max(120, Math.round(options?.height ?? refEff?.height ?? 842))
     const count = Math.max(1, Math.min(50, Math.round(options?.count ?? 1)))
 
     const newPages: PageRef[] = Array.from({ length: count }, () => ({

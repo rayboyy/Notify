@@ -1,7 +1,6 @@
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { randomBytes } from 'crypto'
-import { PDFDocument } from 'pdf-lib'
 import {
   FOLDER_COLORS,
   NOTIFY_BOOK_EXT,
@@ -26,6 +25,7 @@ import {
 } from '@shared/schemas'
 import { atomicWriteJson } from './atomic'
 import { computeFileFingerprint } from './fingerprint'
+import { runInspectPdfPages } from '../workers/runPdfWorker'
 import {
   assertInsideVault,
   isHiddenOrInternalEntry,
@@ -80,67 +80,7 @@ async function movePathSafe(src: string, dest: string): Promise<void> {
 }
 
 async function inspectPdfPages(pdfPath: string): Promise<PageRef[]> {
-  try {
-    const bytes = await fs.readFile(pdfPath)
-    const pdfDoc = await PDFDocument.load(bytes, {
-      ignoreEncryption: true,
-      updateMetadata: false
-    })
-    const pages = pdfDoc.getPages()
-    if (pages.length === 0) {
-      return [
-        {
-          id: makeId('pg'),
-          kind: 'pdf',
-          pdfPageIndex: 0,
-          paperColor: '#ffffff',
-          lineSpacing: 28,
-          width: PAGE_SIZES.a4.width,
-          height: PAGE_SIZES.a4.height,
-          rotation: 0,
-          bookmarked: false,
-          flag: 'none',
-          hasAnnotations: false,
-          hasAudio: false
-        }
-      ]
-    }
-    return pages.map((page, index) => {
-      const { width, height } = page.getSize()
-      return {
-        id: `pg_${String(index + 1).padStart(4, '0')}_${randomBytes(2).toString('hex')}`,
-        kind: 'pdf' as const,
-        pdfPageIndex: index,
-        paperColor: '#ffffff',
-        lineSpacing: 28,
-        width: Math.max(120, Math.round(width)),
-        height: Math.max(120, Math.round(height)),
-        rotation: 0 as const,
-        bookmarked: false,
-        flag: 'none' as const,
-        hasAnnotations: false,
-        hasAudio: false
-      }
-    })
-  } catch {
-    // Fallback if PDF uses unsupported compression or password encryption
-    return [
-      {
-        id: makeId('pg'),
-        kind: 'pdf',
-        pdfPageIndex: 0,
-        paperColor: '#ffffff',
-        lineSpacing: 28,
-        width: PAGE_SIZES.a4.width,
-        height: PAGE_SIZES.a4.height,
-        rotation: 0,
-        bookmarked: false,
-        flag: 'none',
-        hasAnnotations: false,
-        hasAudio: false
-      }
-    ]
-  }
+  return runInspectPdfPages(pdfPath)
 }
 
 async function getDirectorySize(dirPath: string): Promise<number> {
@@ -413,7 +353,11 @@ export class VaultService {
             })
             const sidecarDir = this.getItemSidecarDir(safeRel, manifest.id)
             this.notifyWrite()
-            await atomicWriteJson(join(sidecarDir, 'manifest.json'), manifest)
+            await atomicWriteJson(
+              join(sidecarDir, 'manifest.json'),
+              manifest,
+              manifest.pages.length <= 100
+            )
           }
         }
 
@@ -692,7 +636,11 @@ export class VaultService {
 
       const sidecarDir = this.getItemSidecarDir(safeParent, manifest.id)
       this.notifyWrite()
-      await atomicWriteJson(join(sidecarDir, 'manifest.json'), manifest)
+      await atomicWriteJson(
+        join(sidecarDir, 'manifest.json'),
+        manifest,
+        manifest.pages.length <= 100
+      )
 
       imported.push({
         kind: 'pdf',
@@ -799,7 +747,8 @@ export class VaultService {
     this.notifyWrite()
     await atomicWriteJson(
       join(this.getItemSidecarDir(safeRel, notebookId), 'manifest.json'),
-      updated
+      updated,
+      updated.pages.length <= 100
     )
     return updated
   }
@@ -847,7 +796,11 @@ export class VaultService {
       createdAt: now,
       updatedAt: now
     })
-    await atomicWriteJson(join(newSidecar, 'manifest.json'), cloned)
+    await atomicWriteJson(
+      join(newSidecar, 'manifest.json'),
+      cloned,
+      cloned.pages.length <= 100
+    )
 
     const thumbAbs = join(newSidecar, 'cover-thumb.webp')
     const hasCoverThumb = await pathExists(thumbAbs)

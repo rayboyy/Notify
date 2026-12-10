@@ -339,14 +339,27 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return
     }
     const target = targetRelDir ?? (get().navMode === 'browse' ? get().currentPath : '')
-    const imported = await window.notifyAPI.fs.importPdfFiles(target, pdfs)
-    if (imported.length > 0) {
-      toast.success(
-        imported.length === 1
-          ? `Imported "${imported[0].title}" (${imported[0].pageCount} pages)`
-          : `Imported ${imported.length} PDFs into library`
-      )
-      await get().refresh()
+    const toastId = toast.loading(
+      pdfs.length === 1 ? 'Importing PDF...' : `Importing ${pdfs.length} PDFs...`
+    )
+    try {
+      const imported = await window.notifyAPI.fs.importPdfFiles(target, pdfs)
+      if (imported.length > 0) {
+        toast.success(
+          imported.length === 1
+            ? `Imported "${imported[0].title}" (${imported[0].pageCount} pages)`
+            : `Imported ${imported.length} PDFs into library`,
+          { id: toastId }
+        )
+        await get().refresh()
+      } else {
+        toast.dismiss(toastId)
+      }
+    } catch (err) {
+      toast.error('PDF import failed', {
+        id: toastId,
+        description: err instanceof Error ? err.message : undefined
+      })
     }
   },
 

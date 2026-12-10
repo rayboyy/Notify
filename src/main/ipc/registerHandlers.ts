@@ -284,11 +284,25 @@ export function registerIpcHandlers(): void {
         schemaVersion: _sv,
         ...safePatch
       } = parsedPatch
-      return vault.updateNotebookManifest(
-        RelPathSchema.parse(relDir),
-        NonEmptyString.parse(notebookId),
-        safePatch
-      )
+      try {
+        return await vault.updateNotebookManifest(
+          RelPathSchema.parse(relDir),
+          NonEmptyString.parse(notebookId),
+          safePatch
+        )
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          // Ignore stale background progress/lastOpenedAt updates for moved/deleted items
+          const keys = Object.keys(safePatch)
+          const isBackgroundProgressOnly = keys.every(
+            (k) => k === 'lastPageIndex' || k === 'lastZoom' || k === 'lastOpenedAt'
+          )
+          if (isBackgroundProgressOnly) {
+            return null
+          }
+        }
+        throw err
+      }
     }
   )
 
